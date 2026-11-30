@@ -452,7 +452,7 @@ Until a floor is trusted for the current outdoor temperature, following behaves 
 
 | Service code | Action |
 |--------|---------|
-| 990 | Publish the learned table to `<base topic>/Status/AdvancedTwo` as `LastSvcReply`, in the format `[[outdoor C, floor Hz, runs seen], ...]` |
+| 990 | Publish the learned table to `<base topic>/Status/AdvancedTwo` as `LastSvcReply`, in the format `[[outdoor C, floor Hz], ...]` |
 | 991 | Clear the learned table and start learning again |
 
 Service codes are sent to `<base topic>/Command/System/Svc`.
