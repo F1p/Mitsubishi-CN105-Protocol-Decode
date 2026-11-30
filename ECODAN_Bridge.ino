@@ -82,17 +82,7 @@
 
 #endif  // ESP8266 || ESP32
 
-String FirmwareVersion = "7.1.3";
-// 7.1.3 - Floor-aware Anti-Stop Flow Following (heating, fixed flow)
-//         * Learns the compressor floor frequency per 1C outdoor bucket (any model, including compressors that reduce to 16Hz),
-//           persisted to /floorhz.bin. Service code 991 clears it.
-//         * Follower runs once per completed FTC read and writes an absolute target (FSP = flow - 1.0C) instead of +/-0.5C steps:
-//           follows up at flow - FSP >= 1.5C, follows down at <= 0.5C (2 reads), never below the curve, waits for the write queue
-//         * Opt-in floor_allowance (CompCurve JSON): while at the floor frequency the FSP may follow up to curve + floor_allowance
-//           (capped at FlowTempMax), so oversized units reach the emitter balance point instead of stopping on the +2.0C rule.
-//           Optional room_stop_hyst ends a floor run once the room is satisfied. floor_allowance = 0 keeps the 7.1.2 behaviour
-//         * Post DHW letdown offset 0.5C -> 1.0C
-//         * OAT running average now float (int buffer truncated 0.1C readings toward zero)
+String FirmwareVersion = "7.1.4";
 String LatestFirmwareVersion;
 
 // Language for OTA Check
@@ -429,6 +419,9 @@ void TriggerStateMachines(void);
 void HandleReconnection(void);
 void RebootBridge(void);
 void SaveSCMIntent(void);
+void ExitShortCycleLockout(bool WriteToFTC);
+void SaveDHWBoostState(void);
+void RestoreDHWBoostState(void);
 void RestoreServerControlMode(void);
 void ExitServerControlMode(void);
 void Zone1Report(void);
@@ -997,8 +990,7 @@ void loop() {
 
   // -- Normal DHW Boost Handler (Enter SCM > Remove DHW Prohibit > Remain or Exit SCM) -- //
   if ((HeatPump.Status.LastSystemOperationMode == 1 || HeatPump.Status.LastSystemOperationMode == 6) && HeatPump.Status.SystemOperationMode != 1 && NormalHWBoostOperating == 1) {
-    HeatPump.SetSvrControlMode(dhw_svc_pre[0], dhw_svc_pre[1], dhw_svc_pre[2], dhw_svc_pre[3], dhw_svc_pre[4], dhw_svc_pre[5]);  // Restore Server Control Mode + Prohibits
-    HeatPump.Status.SvrControlMode = dhw_svc_pre[0];
+    RestoreDHWBoostState();  // Restore Server Control Mode + Prohibits (left with the Short Cycle lockout if one is active)
     WriteInProgress = true;      // Wait For OK
     NormalHWBoostOperating = 0;  // Don't enter again
   }
@@ -1104,6 +1096,7 @@ void loop() {
       std::copy(current_svc_state.begin(), current_svc_state.end(), shortcycleprotection_svc_pre);
       HeatPump.SetSvrControlMode(1, HeatPump.Status.ProhibitDHW, 1, 1, 1, 1);  // Prohibit Everything and keep DHW status the same
       HeatPump.Status.SvrControlMode = 1;                                      // Write Server Control Mode + Prohibits
+      HeatPump.Status.ProhibitHeatingZ1 = HeatPump.Status.ProhibitCoolingZ1 = HeatPump.Status.ProhibitHeatingZ2 = HeatPump.Status.ProhibitCoolingZ2 = 1;  // Optimistic, until the FTC reports them
     }
 
     if (HeatPump.Status.Zone1FlowTemperatureSetpoint > 0 && abs(HeatPump.Status.HeaterOutputFlowTemperature - HeatPump.Status.Zone1FlowTemperatureSetpoint) > 4) {
@@ -1113,13 +1106,8 @@ void loop() {
     }
 
     ActiveControlReport();  // Publish MQTT on occurance
-  } else if (ShortCycleProtectionActive && (shortcycleprotectionexit || (millis() - lockoutpreviousMillis > lockoutdurationMillis))) {  // Only restore if a lockout is actually active, otherwise
-    ShortCycleProtectionActive = false;                                                                                                  // shortcycleprotection_svc_pre is unset/stale and would write SCM off
-    shortcycleprotectionexit = false;
-    HeatPump.SetSvrControlMode(shortcycleprotection_svc_pre[0], shortcycleprotection_svc_pre[1], shortcycleprotection_svc_pre[2], shortcycleprotection_svc_pre[3], shortcycleprotection_svc_pre[4], shortcycleprotection_svc_pre[5]);  // Restore Server Control Mode + Prohibits
-    HeatPump.Status.SvrControlMode = shortcycleprotection_svc_pre[0];
-    CompressorPeriodDurations[0] = CompressorPeriodDurations[1] = lockoutdurationMillis = ShortCycleCauseNumber = 0;  // Reset the compressor timers, lockout duration and cause factor
-    ActiveControlReport();                                                                                            // Publish MQTT on occurance
+  } else if (ShortCycleProtectionActive && (shortcycleprotectionexit || (millis() - lockoutpreviousMillis > lockoutdurationMillis))) {  // Only restore if a lockout is actually active, otherwise shortcycleprotection_svc_pre is unset/stale and would write SCM off
+    ExitShortCycleLockout(true);
   }
   shortcycleprotectionexit = false;  // Consumed above, or there was no lockout to exit (Active Control off / 992 with no lockout must not touch Server Control Mode)
 
@@ -1193,6 +1181,55 @@ void RebootBridge(void) {
 #ifdef ESP32
   ESP.restart();
 #endif
+}
+
+// Ends a Short Cycle lockout: Server Control Mode + zone prohibits go back to the state saved when it started.
+// The lockout never changes the DHW prohibit, so the live value is written back rather than the copy taken at the start. A DHW prohibit changed during the
+// lockout (MQTT, DHW boost or the main controller) would otherwise be reverted on expiry: a prohibit removed would be put back (cutting a DHW run short),
+// and a prohibit applied would be removed, and that 1 > 0 transition starts a DHW run nobody asked for (GitHub issue #87).
+// WriteToFTC = false when the caller writes Server Control Mode + prohibits itself straight after, from the Status values set here (DHW boost start).
+void ExitShortCycleLockout(bool WriteToFTC) {
+  ShortCycleProtectionActive = false;
+  shortcycleprotectionexit = false;
+  if (WriteToFTC) {
+    HeatPump.SetSvrControlMode(shortcycleprotection_svc_pre[0], HeatPump.Status.ProhibitDHW, shortcycleprotection_svc_pre[2], shortcycleprotection_svc_pre[3], shortcycleprotection_svc_pre[4], shortcycleprotection_svc_pre[5]);  // Restore Server Control Mode + Zone Prohibits
+  }
+  HeatPump.Status.SvrControlMode = shortcycleprotection_svc_pre[0];
+  HeatPump.Status.ProhibitHeatingZ1 = shortcycleprotection_svc_pre[2];  // Optimistic, until the FTC reports them
+  HeatPump.Status.ProhibitCoolingZ1 = shortcycleprotection_svc_pre[3];
+  HeatPump.Status.ProhibitHeatingZ2 = shortcycleprotection_svc_pre[4];
+  HeatPump.Status.ProhibitCoolingZ2 = shortcycleprotection_svc_pre[5];
+  CompressorPeriodDurations[0] = CompressorPeriodDurations[1] = lockoutdurationMillis = ShortCycleCauseNumber = 0;  // Reset the compressor timers, lockout duration and cause factor
+  ActiveControlReport();                                                                                            // Publish MQTT on occurance
+}
+
+// Normal DHW Boost start: records the Server Control Mode + prohibits to put back when the boost ends.
+// Removing the DHW prohibit starts a DHW run straight away (DHW takes priority), so the compressor runs regardless and a Short Cycle lockout has nothing left
+// to do: it is ended first, and the boost then records the user's state, not the lockout's. Both callers write Server Control Mode + prohibits straight after
+// this, using the zone prohibits restored into Status here, so the lockout exit itself is not written separately.
+void SaveDHWBoostState(void) {
+  if (ShortCycleProtectionActive) {
+    DEBUG_PRINTLN(F("DHW Boost requested: ending Short Cycle lockout"));
+    ExitShortCycleLockout(false);
+  }
+  std::array<uint8_t, 6> current_svc_state = { HeatPump.Status.SvrControlMode, HeatPump.Status.ProhibitDHW, HeatPump.Status.ProhibitHeatingZ1, HeatPump.Status.ProhibitCoolingZ1, HeatPump.Status.ProhibitHeatingZ2, HeatPump.Status.ProhibitCoolingZ2 };
+  std::copy(current_svc_state.begin(), current_svc_state.end(), dhw_svc_pre);
+}
+
+// Normal DHW Boost end: puts back the state recorded at the start.
+// Safety net: a lockout starting during a boost needs two compressor stops within the boost and the first normally ends the DHW run, so this should not occur.
+// If it does, the zone prohibits stay locked out and the user's Server Control Mode is handed to the lockout, which captured Server Control Mode = 1 from the
+// boost and would otherwise leave it on at expiry. The DHW prohibit is restored either way: the lockout never changes it.
+void RestoreDHWBoostState(void) {
+  if (ShortCycleProtectionActive) {
+    shortcycleprotection_svc_pre[0] = dhw_svc_pre[0];
+    HeatPump.SetSvrControlMode(1, dhw_svc_pre[1], 1, 1, 1, 1);  // Keep the lockout in place
+    HeatPump.Status.SvrControlMode = 1;
+  } else {
+    HeatPump.SetSvrControlMode(dhw_svc_pre[0], dhw_svc_pre[1], dhw_svc_pre[2], dhw_svc_pre[3], dhw_svc_pre[4], dhw_svc_pre[5]);  // Restore Server Control Mode + Prohibits
+    HeatPump.Status.SvrControlMode = dhw_svc_pre[0];
+  }
+  HeatPump.Status.ProhibitDHW = dhw_svc_pre[1];  // Publish the status just written (also read by the lockout exit, which restores the live DHW prohibit)
 }
 
 // Records whether the user has put the heat pump into Server Control Mode (MQTT command), saved to config.json only when it changes.
@@ -1544,6 +1581,7 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
     } else if (Payload.toInt() >= 880 && Payload.toInt() <= 900) {
       DEBUG_PRINT(F("SCP - Max Flow Overshoot Set: "));
       SvcReply = unitSettings.max_flow_overshoot = Payload.toInt() - 880;
+      ModifyCompCurveState(1, true, 6, unitSettings.max_flow_overshoot);
       SvcRequested = Payload.toInt();
       DEBUG_PRINTLN(Payload.toInt());
       shouldSaveConfig = true;
@@ -1610,7 +1648,9 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
   } else if ((Topic == MQTTCommandHotwaterProhibit) || (Topic == MQTTCommand2HotwaterProhibit)) {
     MQTTWriteReceived("MQTT DHW Prohibit", 16);
     HeatPump.SetProhibits(TX_MESSAGE_SETTING_DHW_INH_Flag, Payload.toInt());
-    HeatPump.Status.ProhibitDHW = Payload.toInt();
+    bool DHWReleased = (Payload.toInt() == 0 && HeatPump.Status.ProhibitDHW == 1);
+    HeatPump.Status.ProhibitDHW = dhw_svc_pre[1] = shortcycleprotection_svc_pre[1] = Payload.toInt();  // Keep the boost + lockout saved copies current
+    if (DHWReleased && ShortCycleProtectionActive) { ExitShortCycleLockout(true); }  // 1 > 0 starts a DHW run (DHW takes priority), so the lockout has nothing left to do. Written after the DHW change, while Server Control Mode is still on
   }
 
 
@@ -1618,6 +1658,7 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
   else if ((Topic == MQTTCommandHotwaterMode) || (Topic == MQTTCommand2HotwaterMode)) {
     MQTTWriteReceived("MQTT Set HW Mode", 15);
     HeatPump.SetDHWMode(&Payload);
+    write_thermostats();
   } else if ((Topic == MQTTCommandHotwaterBoost) || (Topic == MQTTCommand2HotwaterBoost)) {
     MQTTWriteReceived("MQTT Set Forced DHW Boost", 16);
     HeatPump.ForceDHW(Payload.toInt());
@@ -1625,8 +1666,7 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
   } else if ((Topic == MQTTCommandHotwaterNormalBoost) || (Topic == MQTTCommand2HotwaterNormalBoost)) {
     MQTTWriteReceived("MQTT Set Normal DHW Boost", 16);
     if (Payload.toInt() == 1) {  // Turn ON
-      std::array<uint8_t, 6> current_svc_state = { HeatPump.Status.SvrControlMode, HeatPump.Status.ProhibitDHW, HeatPump.Status.ProhibitHeatingZ1, HeatPump.Status.ProhibitCoolingZ1, HeatPump.Status.ProhibitHeatingZ2, HeatPump.Status.ProhibitCoolingZ2 };
-      std::copy(current_svc_state.begin(), current_svc_state.end(), dhw_svc_pre);
+      SaveDHWBoostState();  // Record Server Control Mode + Prohibits to restore when the boost ends
       if (HeatPump.Status.ProhibitDHW == 0) {  // To boost, must be at transition of On > Off, so if current Prohibit Status if off first Enter SCM with Prohibit On to create a transition for a short interval
         HeatPump.SetSvrControlMode(Payload.toInt(), Payload.toInt(), HeatPump.Status.ProhibitHeatingZ1, HeatPump.Status.ProhibitCoolingZ1, HeatPump.Status.ProhibitHeatingZ2, HeatPump.Status.ProhibitCoolingZ2);
       }
@@ -1634,9 +1674,7 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
       HeatPump.Status.SvrControlMode = 1;                                                                                                                                                                                    // Server Control Mode Enables for this mode (For Status Indication Only)
       HeatPump.SetSvrControlMode(Payload.toInt(), HeatPump.Status.ProhibitDHW, HeatPump.Status.ProhibitHeatingZ1, HeatPump.Status.ProhibitCoolingZ1, HeatPump.Status.ProhibitHeatingZ2, HeatPump.Status.ProhibitCoolingZ2);  // Perform write to FTC
     } else if (Payload.toInt() == 0) {                                                                                                                                                                                       // Turn OFF
-      HeatPump.SetSvrControlMode(dhw_svc_pre[0], dhw_svc_pre[1], dhw_svc_pre[2], dhw_svc_pre[3], dhw_svc_pre[4], dhw_svc_pre[5]);                                                                                            // Restore Server Control Mode + Prohibits
-      HeatPump.Status.SvrControlMode = dhw_svc_pre[0];                                                                                                                                                                       // Publish the status just written
-      HeatPump.Status.ProhibitDHW = dhw_svc_pre[1];                                                                                                                                                                          // Publish the status just written
+      RestoreDHWBoostState();  // Restore Server Control Mode + Prohibits (left with the Short Cycle lockout if one is active)
     }
     NormalHWBoostOperating = Payload.toInt();  // Hot Water Boost Operating is Active/Inactive
   } else if ((Topic == MQTTCommandSystemHolidayMode) || (Topic == MQTTCommand2SystemHolidayMode)) {
