@@ -169,7 +169,7 @@ typedef struct _EcodanStatus {
   uint8_t DHWHeatSourcePhase;
 
   // From Message 0x07
-  uint8_t InputPower, OutputPower;
+  uint8_t InputPower, OutputPower;  // kW without a meter, meter units with SW3-4 (electric) / SW3-8 (heat)
   float EnergyConsumedIncreasing;
 
   // From Message 0x08
@@ -209,7 +209,8 @@ typedef struct _EcodanStatus {
 
   //From Message 0x11
   uint8_t DipSwitch1, DipSwitch2, DipSwitch3, DipSwitch4, DipSwitch5, DipSwitch6, DipSwitch7;
-  bool HasCooling, Has2Zone, Simple2Zone, HasAnsweredDips, HasGeodan, HasR290DualComp;
+  bool HasCooling, Has2Zone, Simple2Zone, HasMixingTank, HasAnsweredDips, HasGeodan, HasR290DualComp, HasCascade, IsCascadeMaster;
+  bool HasElectricMeter, HasHeatMeter;  // SW3-4, SW3-8
 
   //From Message 0x13
   uint32_t RunHours;

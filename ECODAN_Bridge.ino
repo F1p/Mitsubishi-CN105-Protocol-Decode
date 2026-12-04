@@ -205,23 +205,23 @@ const float PostDHW_Descent_Offset = 0.5;        // During the letdown the flow 
                                                  // so 1.0 leaves one full 0.5C step either side (logged data: ~0.7 FTC step-ups/h at +1.0C vs ~1.1/h at +0.5C)
 
 // -- Floor-aware Anti-Stop Flow Following (7.1.3) -- //
-const float FOLLOW_MARGIN = 1.0;        // Following holds FSP this far below the measured flow (fewest FTC frequency step-ups in logged data)
-const float FOLLOW_STEP_UP_ERR = 1.5;   // Follow up once flow - FSP reaches this (the FTC stops the outdoor unit at > +2.0C, flow reads in 0.5C steps)
-const float FOLLOW_STEP_DOWN_ERR = 0.5; // Follow down once flow - FSP falls to this, before it reaches 0 (logged: ~30+ step-ups/h with flow at or below FSP)
-const int FLOOR_BUCKETS = 41;           // 1C outdoor buckets, -20C .. +20C (clamped at the ends)
-const int FLOOR_MIN_VALID_HZ = 10;      // Lowest frequency accepted as a floor. Some compressors reduce to 16Hz, so nothing above this is assumed
-const unsigned long FLOOR_LEARN_RUN_S = 900;        // Ignore the first 15 min of a run (16Hz > 20Hz > floor start ramp, cold start ramp up)
-const unsigned long FLOOR_LEARN_HOLD_MS = 300000;   // A frequency must be held 5 min to count
-const unsigned long FLOOR_SAVE_INTERVAL_MS = 600000; // Write the learned table at most every 10 min (it only changes when a lower floor is seen)
+const float FOLLOW_MARGIN = 1.0;                      // Following holds FSP this far below the measured flow (fewest FTC frequency step-ups in logged data)
+const float FOLLOW_STEP_UP_ERR = 1.5;                 // Follow up once flow - FSP reaches this (the FTC stops the outdoor unit at > +2.0C, flow reads in 0.5C steps)
+const float FOLLOW_STEP_DOWN_ERR = 0.5;               // Follow down once flow - FSP falls to this, before it reaches 0 (logged: ~30+ step-ups/h with flow at or below FSP)
+const int FLOOR_BUCKETS = 41;                         // 1C outdoor buckets, -20C .. +20C (clamped at the ends)
+const int FLOOR_MIN_VALID_HZ = 10;                    // Lowest frequency accepted as a floor. Some compressors reduce to 16Hz, so nothing above this is assumed
+const unsigned long FLOOR_LEARN_RUN_S = 900;          // Ignore the first 15 min of a run (16Hz > 20Hz > floor start ramp, cold start ramp up)
+const unsigned long FLOOR_LEARN_HOLD_MS = 300000;     // A frequency must be held 5 min to count
+const unsigned long FLOOR_SAVE_INTERVAL_MS = 600000;  // Write the learned table at most every 10 min (it only changes when a lower floor is seen)
 const char FloorTableFile[] = "/floorhz.bin";
 uint8_t FloorHz[FLOOR_BUCKETS] = { 0 };  // Lowest held heating frequency per bucket, 0 = not learned. Only ever lowered (991 clears)
 bool FloorTableDirty = false;
 unsigned long FloorTableSavedMs = 0;
-bool AtFloorNow = false;      // Compressor at or below the learned floor for the current outdoor temperature
-int FloorHzNow = 0;           // Learned floor for the current outdoor temperature, 0 = unknown
-bool FloorRunEnded = false;   // Room satisfied during a floor run: stop following until the next compressor start
-float FollowOffset = 0;       // Current Zone 1 FSP offset above the curve / user target, from flow following (C)
-uint8_t FollowLowReads = 0;   // Consecutive reads at or below FOLLOW_STEP_DOWN_ERR (persistence before a downward write)
+bool AtFloorNow = false;     // Compressor at or below the learned floor for the current outdoor temperature
+int FloorHzNow = 0;          // Learned floor for the current outdoor temperature, 0 = unknown
+bool FloorRunEnded = false;  // Room satisfied during a floor run: stop following until the next compressor start
+float FollowOffset = 0;      // Current Zone 1 FSP offset above the curve / user target, from flow following (C)
+uint8_t FollowLowReads = 0;  // Consecutive reads at or below FOLLOW_STEP_DOWN_ERR (persistence before a downward write)
 
 int lastResetDay = -1;
 const int OAT_Window_Size = 300;
@@ -239,9 +239,9 @@ const uint32_t HP_RECONNECT_INTERVAL_MS = 10000;  // Gap between recovery attemp
 uint32_t HP_LinkLostMs = 0;
 uint32_t HP_ReconnectLastMs = 0;
 bool Reset_Button_pressed_at_boot = false;
-bool SCMRestorePending = false;          // Saved Server Control Mode still to be restored this boot (needs MQTT connected)
-bool ButtonRebootPending = false;        // Button exit requested, waiting for the heat pump write + config save before rebooting
-bool ButtonFactoryReset = false;         // Button was held 10s+, wipe WiFi + file system once the exit has been written
+bool SCMRestorePending = false;    // Saved Server Control Mode still to be restored this boot (needs MQTT connected)
+bool ButtonRebootPending = false;  // Button exit requested, waiting for the heat pump write + config save before rebooting
+bool ButtonFactoryReset = false;   // Button was held 10s+, wipe WiFi + file system once the exit has been written
 unsigned long ButtonRebootStartMillis = 0;
 
 #ifdef ESP32  // Define the M5Stack AtomS3
@@ -446,6 +446,7 @@ void HeatingFlowFollower(void);
 void LoadFloorTable(void);
 void SaveFloorTable(void);
 int EffectiveFloorHz(float oat);
+float ControlFlowTemperature(void);
 
 #ifdef ESP32  // Define the M5Stack AtomS3
 void CheckForOTAUpdates(void);
@@ -465,21 +466,21 @@ TimerCallBack HeatPumpQuery8(7200000, CheckForOTAUpdates);  // Set check period 
 
 TimerCallBack HeatPumpQuery9(30000, dhw_flow_follower);  // 30s DHW Flow Setpoint Follower
 
-unsigned long looppreviousMicros = 0;            // variable for comparing millis counter
-unsigned long ftcpreviousMillis = 0;             // variable for comparing millis counter
-unsigned long wifipreviousMillis = 0;            // variable for comparing millis counter
-unsigned long postwrpreviousMillis = 0;          // variable for comparing millis counter
-unsigned long postdfpreviousMillis = 0;          // variable for comparing millis counter
-unsigned long lockoutpreviousMillis = 0;         // variable for comparing millis counter
-unsigned long lockoutdurationMillis = 0;         // variable for comparing millis counter
-unsigned long compressorrundurationMillis = 0;   // variable for comparing millis counter
-unsigned long postdhwfspdurationMillis = 0;      // variable for comparing millis counter
-unsigned long lastConsumedEnergyTimestamp = 0;   // variable for comparing millis counter
-unsigned long lastDeliveredEnergyTimestamp = 0;  // variable for comparing millis counter
+unsigned long looppreviousMicros = 0;              // variable for comparing millis counter
+unsigned long ftcpreviousMillis = 0;               // variable for comparing millis counter
+unsigned long wifipreviousMillis = 0;              // variable for comparing millis counter
+unsigned long postwrpreviousMillis = 0;            // variable for comparing millis counter
+unsigned long postdfpreviousMillis = 0;            // variable for comparing millis counter
+unsigned long lockoutpreviousMillis = 0;           // variable for comparing millis counter
+unsigned long lockoutdurationMillis = 0;           // variable for comparing millis counter
+unsigned long compressorrundurationMillis = 0;     // variable for comparing millis counter
+unsigned long postdhwfspdurationMillis = 0;        // variable for comparing millis counter
+unsigned long lastConsumedEnergyTimestamp = 0;     // variable for comparing millis counter
+unsigned long lastDeliveredEnergyTimestamp = 0;    // variable for comparing millis counter
 const unsigned long ENERGY_MAX_SAMPLE_MS = 60000;  // Longest interval the energy meter will integrate over (SystemReport runs every 2s, 30s at worst)
-unsigned long buttonPressStartTime = 0;          // variable for comparing millis counter
-unsigned long lastBlinkTime = 0;                 // variable for comparing millis counter
-unsigned long PortalRetryMillis = 0;             // Last STA retry while the config portal is open
+unsigned long buttonPressStartTime = 0;            // variable for comparing millis counter
+unsigned long lastBlinkTime = 0;                   // variable for comparing millis counter
+unsigned long PortalRetryMillis = 0;               // Last STA retry while the config portal is open
 bool buttonWasPressed = false;
 bool ledState = false;
 int FTCLoopSpeed, CPULoopSpeed;  // variable for holding loop time in ms
@@ -595,7 +596,7 @@ void setup() {
 #endif
 
   readSettingsFromConfig();
-  LoadFloorTable();  // Learned compressor floor frequencies (file system is mounted by readSettingsFromConfig)
+  LoadFloorTable();                             // Learned compressor floor frequencies (file system is mounted by readSettingsFromConfig)
   SCMRestorePending = unitSettings.scm_active;  // Restore Server Control Mode once MQTT has connected
   initializeWifiManager();
   if (shouldSaveConfig) {
@@ -990,17 +991,17 @@ void loop() {
 
   // -- Normal DHW Boost Handler (Enter SCM > Remove DHW Prohibit > Remain or Exit SCM) -- //
   if ((HeatPump.Status.LastSystemOperationMode == 1 || HeatPump.Status.LastSystemOperationMode == 6) && HeatPump.Status.SystemOperationMode != 1 && NormalHWBoostOperating == 1) {
-    RestoreDHWBoostState();  // Restore Server Control Mode + Prohibits (left with the Short Cycle lockout if one is active)
+    RestoreDHWBoostState();      // Restore Server Control Mode + Prohibits (left with the Short Cycle lockout if one is active)
     WriteInProgress = true;      // Wait For OK
     NormalHWBoostOperating = 0;  // Don't enter again
   }
   if (((HeatPump.Status.LastSystemOperationMode == 1 && HeatPump.Status.SystemOperationMode != 1) || (HeatPump.Status.LastSystemOperationMode == 6 && HeatPump.Status.SystemOperationMode != 6)) && (DHWFlowFollowingActive || DHWFollowedThisRun)) {
-    PostDHWTimer = true;                                                 // Start timing
-    postdhwfspdurationMillis = millis();                                 // Start the post DHW timer
-    DHWFollowedThisRun = false;                                          // Consumed
-  }                                                                      // For Onboard Comp Curve, recalculate FSP to prevent outdoor stopping
-  if (PostDHWTimer) {         // Window after DHW: no fixed hold time as the flow temperature fall rate depends on the installation
-    post_dhw_flow_follower();  // Holds FSP 0.5C below the actual flow until the Comp Curve is reachable (15min safety cap), then hands back to the Comp Curve
+    PostDHWTimer = true;                  // Start timing
+    postdhwfspdurationMillis = millis();  // Start the post DHW timer
+    DHWFollowedThisRun = false;           // Consumed
+  }                                       // For Onboard Comp Curve, recalculate FSP to prevent outdoor stopping
+  if (PostDHWTimer) {                     // Window after DHW: no fixed hold time as the flow temperature fall rate depends on the installation
+    post_dhw_flow_follower();             // Holds FSP 0.5C below the actual flow until the Comp Curve is reachable (15min safety cap), then hands back to the Comp Curve
   }
 
   // -- Defrost Handler -- //
@@ -1020,8 +1021,8 @@ void loop() {
     if (MQTT2Reconnect()) { PublishA2ADiscoveryTopics(2, MQTT_2_BASETOPIC); }
   }
   const bool ACHeatLowRangeNow = ACHeatLowRange();
-  if (AC.PrevConnected && ACHeatLowRangeNow != ACHeatLowRangeLastLoop) {                              // Heat mode lowers the A2A climate minimum setpoint to 10C, other modes 16C
-    if (MQTTReconnect()) { PublishA2ADiscoveryTopics(1, MQTT_BASETOPIC, AC_CLIMATE_ENTITY); }        // Only the climate entity is re-published
+  if (AC.PrevConnected && ACHeatLowRangeNow != ACHeatLowRangeLastLoop) {                       // Heat mode lowers the A2A climate minimum setpoint to 10C, other modes 16C
+    if (MQTTReconnect()) { PublishA2ADiscoveryTopics(1, MQTT_BASETOPIC, AC_CLIMATE_ENTITY); }  // Only the climate entity is re-published
     if (MQTT2Reconnect()) { PublishA2ADiscoveryTopics(2, MQTT_2_BASETOPIC, AC_CLIMATE_ENTITY); }
   }
   ACHeatLowRangeLastLoop = ACHeatLowRangeNow;
@@ -1047,24 +1048,24 @@ void loop() {
   // (HasAnsweredDips), otherwise that false edge queues service codes 19/20 at boot and holds up the first read cycle with writes it does not need.
   // FrequencyLastLoop is still updated every pass, so a compressor that was already running at boot is not treated as an edge later.
   if (HeatPump.Status.HasAnsweredDips) {
-    if (FrequencyLastLoop > 0 && HeatPump.Status.CompressorFrequency == 0) {                       // Transition of Compressor On to Off
-      HeatPump.WriteServiceCodeCMD(19);                                                            // Trigger Fan Speed Request Service Code
-      HeatPump.WriteServiceCodeCMD(20);                                                            // Trigger Fan Speed Request Service Code
-      if (HeatPump.Status.HasGeodan) { HeatPump.WriteServiceCodeCMD(28); }                         // For Geodan Only
-      if (HeatPump.Status.Defrost == 0) {                                                          // If Not Defrosting
-        CompressorPeriodDurations[1] = CompressorPeriodDurations[0];                               // Transfer Last Compressor Period to Array Pos 1
-        CompressorPeriodDurations[0] = (millis() / 1000) - CompressorStopStartTimer[0];            // Current Time from Stop > Stop (Seconds) to Array Pos 0
-        CompressorPeriodsChanged = true;                                                           // New pair of periods to evaluate for short cycling
-        CompressorStopStartTimer[0] = (millis() / 1000);                                           // Last Compressor Stop Time (Seconds)
-        compressorrundurationMillis = CompressorStopStartTimer[0] - CompressorStopStartTimer[1];   // Last Compressor Run Duration (Seconds)
-        if (Flow_Inc_Count > 0) { ReleaseFlowFollowing(); }                                        // If its been manipulated, hand the setpoint back and reset the Flow Temp Incrementer
-      }                                                                                            //
-    } else if (FrequencyLastLoop == 0 && HeatPump.Status.CompressorFrequency > 0) {                // Transition of Compressor Off to On
-      HeatPump.WriteServiceCodeCMD(19);                                                            // Trigger Fan Speed Request Service Code
-      HeatPump.WriteServiceCodeCMD(20);                                                            // Trigger Fan Speed Request Service Code
-      if (HeatPump.Status.Defrost == 0) {                                                          // If Not Defrosting
-        CompressorStopStartTimer[1] = (millis() / 1000);                                           // Last Compressor Start Time (Seconds)
-        FloorRunEnded = false;                                                                     // New run: floor following allowed again
+    if (FrequencyLastLoop > 0 && HeatPump.Status.CompressorFrequency == 0) {                      // Transition of Compressor On to Off
+      HeatPump.WriteServiceCodeCMD(19);                                                           // Trigger Fan Speed Request Service Code
+      HeatPump.WriteServiceCodeCMD(20);                                                           // Trigger Fan Speed Request Service Code
+      if (HeatPump.Status.HasGeodan) { HeatPump.WriteServiceCodeCMD(28); }                        // For Geodan Only
+      if (HeatPump.Status.Defrost == 0) {                                                         // If Not Defrosting
+        CompressorPeriodDurations[1] = CompressorPeriodDurations[0];                              // Transfer Last Compressor Period to Array Pos 1
+        CompressorPeriodDurations[0] = (millis() / 1000) - CompressorStopStartTimer[0];           // Current Time from Stop > Stop (Seconds) to Array Pos 0
+        CompressorPeriodsChanged = true;                                                          // New pair of periods to evaluate for short cycling
+        CompressorStopStartTimer[0] = (millis() / 1000);                                          // Last Compressor Stop Time (Seconds)
+        compressorrundurationMillis = CompressorStopStartTimer[0] - CompressorStopStartTimer[1];  // Last Compressor Run Duration (Seconds)
+        if (Flow_Inc_Count > 0) { ReleaseFlowFollowing(); }                                       // If its been manipulated, hand the setpoint back and reset the Flow Temp Incrementer
+      }                                                                                           //
+    } else if (FrequencyLastLoop == 0 && HeatPump.Status.CompressorFrequency > 0) {               // Transition of Compressor Off to On
+      HeatPump.WriteServiceCodeCMD(19);                                                           // Trigger Fan Speed Request Service Code
+      HeatPump.WriteServiceCodeCMD(20);                                                           // Trigger Fan Speed Request Service Code
+      if (HeatPump.Status.Defrost == 0) {                                                         // If Not Defrosting
+        CompressorStopStartTimer[1] = (millis() / 1000);                                          // Last Compressor Start Time (Seconds)
+        FloorRunEnded = false;                                                                    // New run: floor following allowed again
       }
     }
   }
@@ -1085,8 +1086,8 @@ void loop() {
 
   // -- Short Cycling Protection -- //
   // Definition of Short Cycle if there is 2 Compressor Periods in less than 20min (Stop > Run > Stop x2)
-  if (CompressorPeriodsChanged && !ShortCycleProtectionActive && (CompressorPeriodDurations[0] > 0 && CompressorPeriodDurations[1] > 0) && (CompressorPeriodDurations[0] + CompressorPeriodDurations[1] < 1200)) {                                                         // Compressor Period < 20min (6 drops/hr)                                                                                                                                                                  // If enabled, count eq or greater than detection threshold and not active already
-    CompressorPeriodsChanged = false;  // Evaluated, don't repeat (or republish) until the next compressor stop
+  if (CompressorPeriodsChanged && !ShortCycleProtectionActive && (CompressorPeriodDurations[0] > 0 && CompressorPeriodDurations[1] > 0) && (CompressorPeriodDurations[0] + CompressorPeriodDurations[1] < 1200)) {                             // Compressor Period < 20min (6 drops/hr)                                                                                                                                                                  // If enabled, count eq or greater than detection threshold and not active already
+    CompressorPeriodsChanged = false;                                                                                                                                                                                                          // Evaluated, don't repeat (or republish) until the next compressor stop
     lockoutdurationMillis = map((CompressorPeriodDurations[0] + CompressorPeriodDurations[1]), 0, 1200, 600000, 1200000);                                                                                                                      // 0s Period = 10min lock, 1200s = 20min lockout
     if (unitSettings.fixedlockoutduration > 0) { lockoutdurationMillis = unitSettings.fixedlockoutduration * 60000; }                                                                                                                          // Overwrite auto calculation if fixed duration is specified
     lockoutpreviousMillis = millis();                                                                                                                                                                                                          // Start the timer
@@ -1094,18 +1095,18 @@ void loop() {
       ShortCycleProtectionActive = true;
       std::array<uint8_t, 6> current_svc_state = { HeatPump.Status.SvrControlMode, HeatPump.Status.ProhibitDHW, HeatPump.Status.ProhibitHeatingZ1, HeatPump.Status.ProhibitCoolingZ1, HeatPump.Status.ProhibitHeatingZ2, HeatPump.Status.ProhibitCoolingZ2 };
       std::copy(current_svc_state.begin(), current_svc_state.end(), shortcycleprotection_svc_pre);
-      HeatPump.SetSvrControlMode(1, HeatPump.Status.ProhibitDHW, 1, 1, 1, 1);  // Prohibit Everything and keep DHW status the same
-      HeatPump.Status.SvrControlMode = 1;                                      // Write Server Control Mode + Prohibits
+      HeatPump.SetSvrControlMode(1, HeatPump.Status.ProhibitDHW, 1, 1, 1, 1);                                                                             // Prohibit Everything and keep DHW status the same
+      HeatPump.Status.SvrControlMode = 1;                                                                                                                 // Write Server Control Mode + Prohibits
       HeatPump.Status.ProhibitHeatingZ1 = HeatPump.Status.ProhibitCoolingZ1 = HeatPump.Status.ProhibitHeatingZ2 = HeatPump.Status.ProhibitCoolingZ2 = 1;  // Optimistic, until the FTC reports them
     }
 
-    if (HeatPump.Status.Zone1FlowTemperatureSetpoint > 0 && abs(HeatPump.Status.HeaterOutputFlowTemperature - HeatPump.Status.Zone1FlowTemperatureSetpoint) > 4) {
+    if (HeatPump.Status.Zone1FlowTemperatureSetpoint > 0 && abs(ControlFlowTemperature() - HeatPump.Status.Zone1FlowTemperatureSetpoint) > 4) {
       ShortCycleCauseNumber = 1;
     } else if (HeatPump.Status.SystemOperationMode == 0) {
       ShortCycleCauseNumber = 2;
     }
 
-    ActiveControlReport();  // Publish MQTT on occurance
+    ActiveControlReport();                                                                                                              // Publish MQTT on occurance
   } else if (ShortCycleProtectionActive && (shortcycleprotectionexit || (millis() - lockoutpreviousMillis > lockoutdurationMillis))) {  // Only restore if a lockout is actually active, otherwise shortcycleprotection_svc_pre is unset/stale and would write SCM off
     ExitShortCycleLockout(true);
   }
@@ -1119,7 +1120,7 @@ void loop() {
     if (HeatPump.Status.HeatCool == 0 && HeatPump.Status.HeatingControlModeZ1 == 1) {  // Heating and Fixed Flow
       // 7.1.3: handled once per completed FTC read by HeatingFlowFollower() (absolute target, floor aware), not on every loop pass
     } else if (HeatPump.Status.HeatCool == 1 && HeatPump.Status.HeatingControlModeZ1 == HEATING_CONTROL_MODE_COOL_FLOW_TEMP) {  // Cooling and Fixed Flow
-      if ((HeatPump.Status.HeaterOutputFlowTemperature - HeatPump.Status.Zone1FlowTemperatureSetpoint < -1.0) && (FlowTemp_Last > HeatPump.Status.HeaterOutputFlowTemperature)) {
+      if ((ControlFlowTemperature() - HeatPump.Status.Zone1FlowTemperatureSetpoint < -1.0) && (FlowTemp_Last > ControlFlowTemperature())) {
         // On entry of a new high flow temperature
         if (Flow_Inc_Count == 0) {
           FlowTemp_Target = HeatPump.Status.Zone1FlowTemperatureSetpoint;
@@ -1135,17 +1136,17 @@ void loop() {
           FlowTemp_Target = HeatPump.Status.Zone1FlowTemperatureSetpoint;
           FlowFollowingActive = false;
         }
-      } else if ((Flow_Inc_Count > 0) && (HeatPump.Status.HeaterOutputFlowTemperature - HeatPump.Status.Zone1FlowTemperatureSetpoint > -0.5)) {  // Flow Temp reducer if within 0.5C
-        HeatPump.SetFlowSetpoint((HeatPump.Status.Zone1FlowTemperatureSetpoint + 0.5), HeatPump.Status.HeatingControlModeZ1, ZONE1);             // Need to avoid overwriting by onboard weather curve..
+      } else if ((Flow_Inc_Count > 0) && (ControlFlowTemperature() - HeatPump.Status.Zone1FlowTemperatureSetpoint > -0.5)) {          // Flow Temp reducer if within 0.5C
+        HeatPump.SetFlowSetpoint((HeatPump.Status.Zone1FlowTemperatureSetpoint + 0.5), HeatPump.Status.HeatingControlModeZ1, ZONE1);  // Need to avoid overwriting by onboard weather curve..
         HeatPump.Status.Zone1FlowTemperatureSetpoint += 0.5;
         write_thermostats();
         Flow_Inc_Count--;                                          // This will be cancelled at the next compressor stop
         if (Flow_Inc_Count == 0) { FlowFollowingActive = false; }  // End Flow Following
       }
     }
-    FlowTemp_Last = HeatPump.Status.HeaterOutputFlowTemperature;  // Last Loop Flow Temperature
+    FlowTemp_Last = ControlFlowTemperature();  // Last Loop Flow Temperature
   } else {
-    FlowTemp_Last = HeatPump.Status.HeaterOutputFlowTemperature;  // Keep tracking while gated, so the first pass after it opens is not a false rising edge from a stale or zero value
+    FlowTemp_Last = ControlFlowTemperature();  // Keep tracking while gated, so the first pass after it opens is not a false rising edge from a stale or zero value
   }
 
   // -- Exit Onboard Compensation Curve if System Operation Modes Change -- //
@@ -1248,10 +1249,10 @@ void SaveSCMIntent(void) {
 // brings in the prohibit states held by the FTC, so they are written back exactly as they are.
 void RestoreServerControlMode(void) {
   if (!SCMRestorePending) { return; }
-  if (!(MQTTClient1.connected() || MQTTClient2.connected())) { return; }         // MQTT must have connected first
+  if (!(MQTTClient1.connected() || MQTTClient2.connected())) { return; }        // MQTT must have connected first
   if (!HeatPump.PrevConnected || !HeatPump.Status.HasAnsweredDips) { return; }  // A2W only, and writes are held until the first read cycle is complete
-  if (cmd_queue_length > 0 || WriteInProgress) { return; }                       // Never stack on top of another write
-  SCMRestorePending = false;                                                     // Once per boot
+  if (cmd_queue_length > 0 || WriteInProgress) { return; }                      // Never stack on top of another write
+  SCMRestorePending = false;                                                    // Once per boot
   if (!unitSettings.scm_active) { return; }
   printCurrentTime();
   if (HeatPump.Status.SvrControlMode != 0) {  // The FTC is still in Server Control Mode, nothing to restore
@@ -1567,7 +1568,7 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
       shouldSaveConfig = true;
     } else if (Payload.toInt() == 990) {
       DEBUG_PRINTLN(F("Publishing learned compressor floor frequencies"));
-      SvcRequested = 990;    // AdvancedTwoReport() publishes the table as LastSvcReply while this is the last code requested
+      SvcRequested = 990;  // AdvancedTwoReport() publishes the table as LastSvcReply while this is the last code requested
       AdvancedTwoReport();
     } else if (Payload.toInt() == 991) {
       DEBUG_PRINTLN(F("Clearing learned compressor floor frequencies"));
@@ -1604,9 +1605,9 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
     MQTTWriteReceived("MQTT Set Zone1 Flow Setpoint", 6);
     HeatPump.SetFlowSetpoint(Payload.toFloat(), HeatPump.Status.HeatingControlModeZ1, ZONE1);
     FlowFollowingActive = false;
-    Flow_Inc_Count = 0;                     // A user setpoint replaces any following offset
+    Flow_Inc_Count = 0;  // A user setpoint replaces any following offset
     FollowOffset = 0;
-    FlowTemp_Target = Payload.toFloat();    // ...and is the value restored after following
+    FlowTemp_Target = Payload.toFloat();  // ...and is the value restored after following
     write_thermostats();
     HeatPump.Status.Zone1FlowTemperatureSetpoint = Payload.toFloat();
   }
@@ -1650,7 +1651,7 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
     HeatPump.SetProhibits(TX_MESSAGE_SETTING_DHW_INH_Flag, Payload.toInt());
     bool DHWReleased = (Payload.toInt() == 0 && HeatPump.Status.ProhibitDHW == 1);
     HeatPump.Status.ProhibitDHW = dhw_svc_pre[1] = shortcycleprotection_svc_pre[1] = Payload.toInt();  // Keep the boost + lockout saved copies current
-    if (DHWReleased && ShortCycleProtectionActive) { ExitShortCycleLockout(true); }  // 1 > 0 starts a DHW run (DHW takes priority), so the lockout has nothing left to do. Written after the DHW change, while Server Control Mode is still on
+    if (DHWReleased && ShortCycleProtectionActive) { ExitShortCycleLockout(true); }                    // 1 > 0 starts a DHW run (DHW takes priority), so the lockout has nothing left to do. Written after the DHW change, while Server Control Mode is still on
   }
 
 
@@ -1665,8 +1666,8 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
     HeatPump.Status.HotWaterBoostActive = Payload.toInt();
   } else if ((Topic == MQTTCommandHotwaterNormalBoost) || (Topic == MQTTCommand2HotwaterNormalBoost)) {
     MQTTWriteReceived("MQTT Set Normal DHW Boost", 16);
-    if (Payload.toInt() == 1) {  // Turn ON
-      SaveDHWBoostState();  // Record Server Control Mode + Prohibits to restore when the boost ends
+    if (Payload.toInt() == 1) {                // Turn ON
+      SaveDHWBoostState();                     // Record Server Control Mode + Prohibits to restore when the boost ends
       if (HeatPump.Status.ProhibitDHW == 0) {  // To boost, must be at transition of On > Off, so if current Prohibit Status if off first Enter SCM with Prohibit On to create a transition for a short interval
         HeatPump.SetSvrControlMode(Payload.toInt(), Payload.toInt(), HeatPump.Status.ProhibitHeatingZ1, HeatPump.Status.ProhibitCoolingZ1, HeatPump.Status.ProhibitHeatingZ2, HeatPump.Status.ProhibitCoolingZ2);
       }
@@ -1674,7 +1675,7 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
       HeatPump.Status.SvrControlMode = 1;                                                                                                                                                                                    // Server Control Mode Enables for this mode (For Status Indication Only)
       HeatPump.SetSvrControlMode(Payload.toInt(), HeatPump.Status.ProhibitDHW, HeatPump.Status.ProhibitHeatingZ1, HeatPump.Status.ProhibitCoolingZ1, HeatPump.Status.ProhibitHeatingZ2, HeatPump.Status.ProhibitCoolingZ2);  // Perform write to FTC
     } else if (Payload.toInt() == 0) {                                                                                                                                                                                       // Turn OFF
-      RestoreDHWBoostState();  // Restore Server Control Mode + Prohibits (left with the Short Cycle lockout if one is active)
+      RestoreDHWBoostState();                                                                                                                                                                                                // Restore Server Control Mode + Prohibits (left with the Short Cycle lockout if one is active)
     }
     NormalHWBoostOperating = Payload.toInt();  // Hot Water Boost Operating is Active/Inactive
   } else if ((Topic == MQTTCommandSystemHolidayMode) || (Topic == MQTTCommand2SystemHolidayMode)) {
@@ -2147,6 +2148,20 @@ void SystemReport(void) {
   bool DHW_Mode = false;
   bool Non_HP_Mode = false;
   float UnitSizeFactor, Instant_CoP;
+  int CompressorFrequency;
+  const bool CascadeMaster = HeatPump.Status.HasCascade && HeatPump.Status.IsCascadeMaster;  // Master FTC: no outdoor unit of its own, InputPower reads 0
+
+  // Energy meters (SW3-4 electric, SW3-8 heat): the FTC then reports InputPower / OutputPower in meter units (Wh, scale not yet confirmed)
+  // instead of whole kW. Until the conversion is known, those raw values are NOT used in any calculation: the onboard estimates are used
+  // unclamped, and the raw values are only published (InputPower / HeaterPower) for analysis.
+  const bool MeteredInput = HeatPump.Status.HasElectricMeter;
+  const bool MeteredOutput = HeatPump.Status.HasHeatMeter;
+
+  if (CascadeMaster) {
+    CompressorFrequency = HeatPump.Status.Compressor1Freq + HeatPump.Status.Compressor2Freq + HeatPump.Status.Compressor3Freq + HeatPump.Status.Compressor4Freq;
+  } else {
+    CompressorFrequency = HeatPump.Status.CompressorFrequency;
+  }
 
 
 
@@ -2157,7 +2172,7 @@ void SystemReport(void) {
     UnitSizeFactor = 0.6;
   } else if (unitSettings.UnitSize == 7.5 || unitSettings.UnitSize == 6.0) {
     UnitSizeFactor = 0.95;
-  } else if (unitSettings.UnitSize == 8.5 || unitSettings.UnitSize == 11.2) {
+  } else if (unitSettings.UnitSize == 8.5f || unitSettings.UnitSize == 11.2f) {
     UnitSizeFactor = 1.1;
   } else if (unitSettings.UnitSize == 8.0) {
     UnitSizeFactor = 1.3;
@@ -2179,10 +2194,10 @@ void SystemReport(void) {
   if (HeatPump.Status.ThreeWayValve == 1 || HeatPump.Status.SystemOperationMode == 1 || HeatPump.Status.SystemOperationMode == 6) { DHW_Mode = true; }
 
   float x = 0.0f;
-  if (HeatPump.Status.CompressorFrequency > 0) {
+  if (CompressorFrequency > 0) {
     float baseRunOverhead = 0.15f * UnitSizeFactor;   // Start with a fixed physical overhead (e.g., 150W scaled by unit size)
     if (HeatPump.Status.HeatCool == 0 || DHW_Mode) {  // Dynamic heating calculation
-      float dynamicFactor = (((((float)HeatPump.Status.CompressorFrequency * 2) * ((float)HeatPump.Status.HeaterOutputFlowTemperature * 0.8)) / 1000) / 2) * UnitSizeFactor;
+      float dynamicFactor = (((((float)CompressorFrequency * 2) * ((float)HeatPump.Status.HeaterOutputFlowTemperature * 0.8)) / 1000) / 2) * UnitSizeFactor;
       x = baseRunOverhead + dynamicFactor;
     } else if (HeatPump.Status.HeatCool == 1) {  // Dynamic cooling calculation
       float tempDifference = 20.25f - (float)HeatPump.Status.HeaterOutputFlowTemperature;
@@ -2190,65 +2205,69 @@ void SystemReport(void) {
         tempDifference = 1.0f;
       }
       float coolingTempFactor = tempDifference * 4.2f;
-      float dynamicFactor = (((((float)HeatPump.Status.CompressorFrequency * 2) * coolingTempFactor) / 1000) / 2) * UnitSizeFactor;
+      float dynamicFactor = (((((float)CompressorFrequency * 2) * coolingTempFactor) / 1000) / 2) * UnitSizeFactor;
       x = baseRunOverhead + dynamicFactor;
     }
   } else {
     x = 0.015f * UnitSizeFactor;  // Compressor is off. (Note: Standby heater/controller draw is usually ~15W-40W, which you can optionally set here)
   }
 
-  EstInputPower = ((x - Min_Input_Power) * (Max_Input_Power - Min_Input_Power) / (Max_Input_Power - Min_Input_Power) + Min_Input_Power);  // Constrain Input Power to FTC Onboard Reading range
-  OutputPower = (((float)HeatPump.Status.PrimaryFlowRate / 60) * (float)HeatPump.Status.HeaterDeltaT * unitSettings.GlycolStrength);      // Approx Heat Capacity of Fluid in Use (Carnot Power then 8% removed for losses)
+  EstInputPower = x;
+  if (!CascadeMaster && !MeteredInput) {  // Single unit or cascade slave: keep the estimate inside the FTC's own reading band (whole kW). Master: InputPower is 0. Electric meter: InputPower is not kW, so no clamp
+    if (EstInputPower < Min_Input_Power) { EstInputPower = Min_Input_Power; }
+    if (EstInputPower > Max_Input_Power) { EstInputPower = Max_Input_Power; }
+  }
+  OutputPower = (((float)HeatPump.Status.PrimaryFlowRate / 60) * (float)HeatPump.Status.HeaterDeltaT * unitSettings.GlycolStrength);  // Approx Heat Capacity of Fluid in Use (Carnot Power then 8% removed for losses)
 
 
   if (HeatPump.Status.ImmersionActive == 1 || HeatPump.Status.Booster1Active == 1 || HeatPump.Status.Booster2Active == 1) {  // Account for Immersion or Booster Instead of HP
     Non_HP_Mode = true;
-    if (HeatPump.Status.CompressorFrequency == 0) {                                                          // Heater-only running (no compressor): the estimate above is only standby draw, and an immersion is not seen by the primary loop deltaT
-      if (HeatPump.Status.InputPower > 0) { EstInputPower = HeatPump.Status.InputPower; }                    // Uses Booster/Immersion Size in MRC
-      if (HeatPump.Status.OutputPower > 0) { OutputPower = HeatOutputPower = HeatPump.Status.OutputPower; }  // Resistive heater: output follows the FTC reported heater power
-    } else {                                                                                                 // Compressor running with Booster assist (unchanged behaviour)
-      if (EstInputPower == 0) { EstInputPower = HeatPump.Status.InputPower; }                                // Uses Booster/Immersion Size in MRC
-      if (OutputPower == 0) { OutputPower = HeatOutputPower = HeatPump.Status.OutputPower; }
+    if (CompressorFrequency == 0) {                                                // Heater-only running (no compressor): the estimate above is only standby draw, and an immersion is not seen by the primary loop deltaT
+      if (!MeteredInput && HeatPump.Status.InputPower > 0) { EstInputPower = HeatPump.Status.InputPower; }                    // Uses Booster/Immersion Size in MRC (kW only, not with a meter fitted)
+      if (!MeteredOutput && HeatPump.Status.OutputPower > 0) { OutputPower = HeatOutputPower = HeatPump.Status.OutputPower; }  // Resistive heater: output follows the FTC reported heater power (kW only)
+    } else {                                                                       // Compressor running with Booster assist
+      if (EstInputPower == 0 && !MeteredInput) { EstInputPower = HeatPump.Status.InputPower; }                                // Uses Booster/Immersion Size in MRC (kW only)
+      if (OutputPower == 0 && !MeteredOutput) { OutputPower = HeatOutputPower = HeatPump.Status.OutputPower; }                 // (kW only)
     }
   }
 
-  if (HeatPump.Status.SystemOperationMode > 0 || HeatPump.Status.CompressorFrequency > 0) {  // Pump Operating
-    if (OutputPower <= 0) {                                                                  // Cooling or Defrosting Mode
-      if (HeatPump.Status.Defrost != 0) {                                                    // If Defrosting Mode
-        EstHeatingInputPower = EstInputPower;                                                // Input Power attributed to Heating & Cooling
-        HeatingOutputPower = HeatOutputPower = OutputPower;                                  // Heating is Negative (Extracting heat to defrost)
-        CoolOutputPower = fabsf(OutputPower);                                                // Defrosting is also cooling
-      }                                                                                      //
-      else if (DHW_Mode) {                                                                   // Not defrosting, hot water mode
-        EstDHWInputPower = EstInputPower;                                                    //
-        DHWOutputPower = HeatOutputPower = OutputPower;                                      // DHW Output Power is Negative or 0 (could be due to immersion)
-      } else {                                                                               // Heating/Cooling Mode
-        if (HeatPump.Status.HeatCool == 0) {                                                 // Heating Operating Mode (Should not be triggered)
-          EstHeatingInputPower = EstInputPower;                                              // Input Power attribution to Heating
-          HeatingOutputPower = HeatOutputPower = OutputPower;                                //
-        } else if (HeatPump.Status.HeatCool == 1) {                                          // Cooling Operation Mode
-          EstCoolingInputPower = EstInputPower;                                              // Input Power attribution to Cooling
-          HeatingOutputPower = HeatOutputPower = 0;                                          // Heating is 0
-          CoolOutputPower = fabsf(OutputPower);                                              // Make Cooling Positive Output Power
-        }                                                                                    //
-      }                                                                                      //
-    } else if (OutputPower > 0) {                                                            // Heating by HP
-      if (DHW_Mode) {                                                                        // DHW Operation Mode via HP
-        EstDHWInputPower = EstInputPower;                                                    //
-        DHWOutputPower = HeatOutputPower = OutputPower;                                      //
-      } else {                                                                               // Heating Operation Mode via HP
-        EstHeatingInputPower = EstInputPower;                                                //
-        HeatingOutputPower = HeatOutputPower = OutputPower;                                  //
-      }                                                                                      // Heating Modes
-    } else if (OutputPower == 0 && Non_HP_Mode) {                                            // Boosters or Immersion
-      if (DHW_Mode) {                                                                        // DHW Operation Mode
-        EstDHWInputPower = EstInputPower;                                                    //
-        DHWOutputPower = OutputPower = HeatOutputPower;                                      //
-      } else {                                                                               // Heating Modes
-        EstHeatingInputPower = EstInputPower;                                                //
-        HeatingOutputPower = OutputPower = HeatOutputPower;                                  //
-      }                                                                                      //
-    }                                                                                        //
+  if (HeatPump.Status.SystemOperationMode > 0 || CompressorFrequency > 0) {  // Pump Operating
+    if (OutputPower <= 0) {                                                  // Cooling or Defrosting Mode
+      if (HeatPump.Status.Defrost != 0) {                                    // If Defrosting Mode
+        EstHeatingInputPower = EstInputPower;                                // Input Power attributed to Heating & Cooling
+        HeatingOutputPower = HeatOutputPower = OutputPower;                  // Heating is Negative (Extracting heat to defrost)
+        CoolOutputPower = fabsf(OutputPower);                                // Defrosting is also cooling
+      }                                                                      //
+      else if (DHW_Mode) {                                                   // Not defrosting, hot water mode
+        EstDHWInputPower = EstInputPower;                                    //
+        DHWOutputPower = HeatOutputPower = OutputPower;                      // DHW Output Power is Negative or 0 (could be due to immersion)
+      } else {                                                               // Heating/Cooling Mode
+        if (HeatPump.Status.HeatCool == 0) {                                 // Heating Operating Mode (Should not be triggered)
+          EstHeatingInputPower = EstInputPower;                              // Input Power attribution to Heating
+          HeatingOutputPower = HeatOutputPower = OutputPower;                //
+        } else if (HeatPump.Status.HeatCool == 1) {                          // Cooling Operation Mode
+          EstCoolingInputPower = EstInputPower;                              // Input Power attribution to Cooling
+          HeatingOutputPower = HeatOutputPower = 0;                          // Heating is 0
+          CoolOutputPower = fabsf(OutputPower);                              // Make Cooling Positive Output Power
+        }                                                                    //
+      }                                                                      //
+    } else if (OutputPower > 0) {                                            // Heating by HP
+      if (DHW_Mode) {                                                        // DHW Operation Mode via HP
+        EstDHWInputPower = EstInputPower;                                    //
+        DHWOutputPower = HeatOutputPower = OutputPower;                      //
+      } else {                                                               // Heating Operation Mode via HP
+        EstHeatingInputPower = EstInputPower;                                //
+        HeatingOutputPower = HeatOutputPower = OutputPower;                  //
+      }                                                                      // Heating Modes
+    } else if (OutputPower == 0 && Non_HP_Mode) {                            // Boosters or Immersion
+      if (DHW_Mode) {                                                        // DHW Operation Mode
+        EstDHWInputPower = EstInputPower;                                    //
+        DHWOutputPower = OutputPower = HeatOutputPower;                      //
+      } else {                                                               // Heating Modes
+        EstHeatingInputPower = EstInputPower;                                //
+        HeatingOutputPower = OutputPower = HeatOutputPower;                  //
+      }                                                                      //
+    }                                                                        //
   }
 
 
@@ -2261,7 +2280,7 @@ void SystemReport(void) {
   // divide into a CoP of hundreds. The result is also bounded to a plausible range.
   const float CoP_Min_Input_kW = 0.05f;  // Below this the estimate is not trustworthy as a denominator
   const float CoP_Limit = 15.0f;         // Bound for transient spikes (e.g. compressor ramp-up, valve changeover, sensor lag)
-  if ((HeatPump.Status.CompressorFrequency > 0 || Non_HP_Mode) && EstInputPower >= CoP_Min_Input_kW) {
+  if ((CompressorFrequency > 0 || Non_HP_Mode) && EstInputPower >= CoP_Min_Input_kW) {
     bool CoolingMode = (HeatPump.Status.HeatCool == 1 && !DHW_Mode && HeatPump.Status.Defrost == 0 && !Non_HP_Mode);  // Genuine space cooling (not defrost, DHW or heater)
     float CoP_Output = CoolingMode ? -OutputPower : OutputPower;                                                      // Cooling: heat removed from the loop is the useful output
     Instant_CoP = CoP_Output / EstInputPower;
@@ -2288,8 +2307,8 @@ void SystemReport(void) {
   doc[F("FlowReturnDeltaT")] = HeatPump.Status.HeaterDeltaT;
   doc[F("OutsideTemp")] = round1(Outside_Air_Temp);
   doc[F("Defrost")] = DefrostModeString[HeatPump.Status.Defrost];
-  doc[F("InputPower")] = HeatPump.Status.InputPower;
-  doc[F("HeaterPower")] = HeatPump.Status.OutputPower;
+  doc[F("InputPower")] = HeatPump.Status.InputPower;    // Raw FTC value: kW without a meter, meter units with SW3-4 (for analysis)
+  doc[F("HeaterPower")] = HeatPump.Status.OutputPower;  // Raw FTC value: kW heater power without a meter, meter units with SW3-8 (for analysis)
   doc[F("EstInputPower")] = round2(EstInputPower);
   doc[F("EstCoolingInputPower")] = round2(EstCoolingInputPower);
   doc[F("EstHeatingInputPower")] = round2(EstHeatingInputPower);
@@ -2299,7 +2318,11 @@ void SystemReport(void) {
   doc[F("EstDHWOutputPower")] = round2(DHWOutputPower);
   doc[F("EstCoolOutputPower")] = round2(CoolOutputPower);
   doc[F("Instant_CoP")] = round2(Instant_CoP);
-  doc[F("Compressor")] = HeatPump.Status.CompressorFrequency;
+  doc[F("Compressor")] = CompressorFrequency;
+  doc[F("CFrqs")].add(HeatPump.Status.Compressor1Freq);  // Cascade Array of Comp Frequency
+  doc[F("CFrqs")].add(HeatPump.Status.Compressor2Freq);
+  doc[F("CFrqs")].add(HeatPump.Status.Compressor3Freq);
+  doc[F("CFrqs")].add(HeatPump.Status.Compressor4Freq);
   doc[F("SystemPower")] = SystemPowerModeString[HeatPump.Status.SystemPowerMode];
   if (HeatPump.Status.Defrost == 2) {
     doc[F("SystemOperationMode")] = "Defrosting";
@@ -2719,6 +2742,8 @@ void ConfigurationReport(void) {
   doc[F("RefrigerantType")] = HeatPump.Status.RefrigerantType;
   doc[F("ExtUnitSensors")] = HeatPump.Status.OutdoorExtendedSensors;
   doc[F("HasR290DualComp")] = HeatPump.Status.HasR290DualComp;
+  doc[F("HasElectricMeter")] = HeatPump.Status.HasElectricMeter;
+  doc[F("HasHeatMeter")] = HeatPump.Status.HasHeatMeter;
   // Publish only when available
   if (HeatPump.SVCPopulated || HeatPump.Status.CompOpTimes != 0) { doc[F("CompOpTimes")] = HeatPump.Status.CompOpTimes; }
   if (HeatPump.SVCPopulated || HeatPump.Status.LiquidTemp != 0) { doc[F("LiquidTemp")] = HeatPump.Status.LiquidTemp; }
@@ -3081,7 +3106,7 @@ void post_dhw_flow_follower(void) {
     return;
   }
 
-  float Follow_FSP = HeatPump.Status.HeaterOutputFlowTemperature - PostDHW_Descent_Offset;  // Always below the actual flow
+  float Follow_FSP = ControlFlowTemperature() - PostDHW_Descent_Offset;  // Always below the actual flow
   // No FlowTempMax cap here: straight after Hot Water the actual flow can be above it, and a setpoint more than 2C below the actual flow makes the FTC stop the outdoor unit
 
   bool canFollow = (HeatPump.Status.HeatingControlModeZ1 == 1 && unitSettings.shortcycleprotectionenabled && unitSettings.z1_active);  // Same Fixed Flow + Active Control conditions as dhw_flow_follower
@@ -3114,7 +3139,7 @@ void post_dhw_flow_follower(void) {
 void ReleaseFlowFollowing(void) {
   if (Flow_Inc_Count == 0) { return; }
   float RestoreFSP = unitSettings.z1_active ? Z1_CurveFSP : FlowTemp_Target;
-  if (RestoreFSP > 0) {  // Never write a zero/unset setpoint back to the FTC
+  if (RestoreFSP > 0) {                                                                 // Never write a zero/unset setpoint back to the FTC
     HeatPump.SetFlowSetpoint(RestoreFSP, HeatPump.Status.HeatingControlModeZ1, ZONE1);  // Need to avoid overwriting by onboard weather curve..
     write_thermostats();
     HeatPump.Status.Zone1FlowTemperatureSetpoint = RestoreFSP;  // Optimistic, the FTC is slow to report it back
@@ -3219,8 +3244,18 @@ void LearnFloor(void) {
   if (FloorTableDirty && (FloorTableSavedMs == 0 || millis() - FloorTableSavedMs >= FLOOR_SAVE_INTERVAL_MS)) { SaveFloorTable(); }
 }
 
+// Flow temperature the FTC compares with the Zone 1 flow setpoint, used by the short cycle protection / flow following comparisons.
+// With a Mixing Tank (SW2-6) on a single zone system the FTC controls on the Zone 1 flow sensor, downstream of the tank, not the heater output.
+// Falls back to the heater output if the Zone 1 flow reading is not available (0). No Mixing Tank, or 2 Zone: heater output as before.
+float ControlFlowTemperature(void) {
+  if (HeatPump.Status.HasMixingTank && !HeatPump.Status.Has2Zone && HeatPump.Status.Zone1FlowTemperature > 0) {
+    return HeatPump.Status.Zone1FlowTemperature;
+  }
+  return HeatPump.Status.HeaterOutputFlowTemperature;
+}
+
 // Room temperature + setpoint used by the floor-run stop, from the same source as Room Influence
-bool GetZ1Room(float &room, float &setpoint) {
+bool GetZ1Room(float& room, float& setpoint) {
   if (unitSettings.z1_use_local_sensor) {
     room = HeatPump.Status.Zone1Temperature;
     setpoint = HeatPump.Status.Zone1TemperatureSetpoint;
@@ -3252,7 +3287,7 @@ void HeatingFlowFollower(void) {
 
   static float FollowBase = 0;  // FSP following started from (as 7.1.2: offsets and the overshoot cap are counted from here)
 
-  float flow = HeatPump.Status.HeaterOutputFlowTemperature;
+  float flow = ControlFlowTemperature();
   float fsp = HeatPump.Status.Zone1FlowTemperatureSetpoint;
   if (Flow_Inc_Count == 0) { FlowTemp_Target = fsp; }  // Not following: the current FSP is the user's target (restored when the curve is off)
   float base = unitSettings.z1_active ? Z1_CurveFSP : FlowTemp_Target;
@@ -3587,11 +3622,11 @@ void updateEnergyMeter(double currentPowerKW, int mode, bool delivered) {
   unsigned long* lastTimestamp = delivered ? &lastDeliveredEnergyTimestamp : &lastConsumedEnergyTimestamp;
 
   unsigned long currentTime = millis();
-  bool firstCall = (*lastTimestamp == 0);                // Nothing to measure from yet (first pass after boot)
+  bool firstCall = (*lastTimestamp == 0);  // Nothing to measure from yet (first pass after boot)
   unsigned long durationMs = currentTime - *lastTimestamp;
-  *lastTimestamp = currentTime;                          // Always advance, even when idle, so a sample never spans an idle gap
+  *lastTimestamp = currentTime;  // Always advance, even when idle, so a sample never spans an idle gap
 
-  if (firstCall || mode < 0 || mode > 5) { return; }     // First pass, or this side is idle
+  if (firstCall || mode < 0 || mode > 5) { return; }                     // First pass, or this side is idle
   if (durationMs == 0 || durationMs > ENERGY_MAX_SAMPLE_MS) { return; }  // Skip a stalled/stale interval rather than integrating over it
 
   // (1000ms * 60s * 60m) = 3,600,000
