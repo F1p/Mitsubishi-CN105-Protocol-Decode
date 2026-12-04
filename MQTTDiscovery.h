@@ -2132,6 +2132,17 @@ const char MQTT_OBJECT_ID[][19] PROGMEM = {
 };
 
 
+// Status topic (MQTT_TOPIC index) each climate entity reads its mode & action from.
+// Every field the templates use is in that one payload, so they never look up
+// other entities by ID (which breaks on renamed, suffixed, disabled or translated entities, #88)
+const uint8_t MQTT_CLIMATE_STATUS_TOPIC[] = {  // Kept in RAM: byte reads from flash fault on ESP8266
+  4,  // DHW            -> /Status/HotWater
+  5,  // Zone 1         -> /Status/Zone1
+  6,  // Zone 2         -> /Status/Zone2
+  5,  // Zone 1 Flow    -> /Status/Zone1
+  6   // Zone 2 Flow    -> /Status/Zone2
+};
+
 int MQTT_CLIMATE_MAX[] PROGMEM = {
   60,
   30,
@@ -2179,19 +2190,19 @@ const char MQTT_CLIMATE_MODE[][120] PROGMEM = {
 };
 
 const char MQTT_CLIMATE_STATE_TOPIC[][375] PROGMEM = {
-  "{{'heat' if states('sensor.ecodan_ashp_prohibit_dhw')=='0' or states('sensor.ecodan_ashp_dhw_heating_phase')!='Off' else 'off'}}",
-  "{{'heat' if (value_json.OpMode=='Heat' and states('sensor.ecodan_ashp_zone_1_heating_prohibit')=='0') else 'cool' if (value_json.OpMode=='Cool' and states('sensor.ecodan_ashp_zone_1_cooling_prohibit')=='0') else 'off'}}",
-  "{{'heat' if (value_json.OpMode=='Heat' and state_attr('climate.zone2_climate','current_temperature')!=0 and states('sensor.ecodan_ashp_zone_2_heating_prohibit')=='0') else 'cool' if (value_json.OpMode=='Cool' and state_attr('climate.zone2_climate','current_temperature')|default(0)!=0 and states('sensor.ecodan_ashp_zone_2_cooling_prohibit')|default(0)=='0') else 'off'}}",
-  "{{'heat' if (value_json.OpMode=='Heat' and states('sensor.ecodan_ashp_zone_1_heating_prohibit')=='0') else 'cool' if (value_json.OpMode=='Cool' and states('sensor.ecodan_ashp_zone_1_cooling_prohibit')=='0') else 'off'}}",
-  "{{'heat' if (value_json.OpMode=='Heat' and state_attr('climate.zone2_climate','current_temperature')!=0 and states('sensor.ecodan_ashp_zone_2_heating_prohibit')=='0') else 'cool' if (value_json.OpMode=='Cool' and state_attr('climate.zone2_climate','current_temperature')|default(0)!=0 and states('sensor.ecodan_ashp_zone_2_cooling_prohibit')|default(0)=='0') else 'off'}}"
+  "{{'heat' if value_json.ProhibitDHW|default(1)|int(1)==0 or value_json.HotWaterPhase|default('Off')!='Off' else 'off'}}",
+  "{{'heat' if value_json.OpMode=='Heat' and value_json.ProhibitHeating|default(1)|int(1)==0 else 'cool' if value_json.OpMode=='Cool' and value_json.ProhibitCooling|default(1)|int(1)==0 else 'off'}}",
+  "{%set t=value_json.Temperature|default(0)|float(0)!=0%}{{'heat' if t and value_json.OpMode=='Heat' and value_json.ProhibitHeating|default(1)|int(1)==0 else 'cool' if t and value_json.OpMode=='Cool' and value_json.ProhibitCooling|default(1)|int(1)==0 else 'off'}}",
+  "{{'heat' if value_json.OpMode=='Heat' and value_json.ProhibitHeating|default(1)|int(1)==0 else 'cool' if value_json.OpMode=='Cool' and value_json.ProhibitCooling|default(1)|int(1)==0 else 'off'}}",
+  "{%set t=value_json.Temperature|default(0)|float(0)!=0%}{{'heat' if t and value_json.OpMode=='Heat' and value_json.ProhibitHeating|default(1)|int(1)==0 else 'cool' if t and value_json.OpMode=='Cool' and value_json.ProhibitCooling|default(1)|int(1)==0 else 'off'}}"
 };
 
 const char MQTT_CLIMATE_MODE_STATE_TEMPLATE[][455] PROGMEM = {
-  "{{'heating' if value_json.SystemOperationMode in ['Hot Water','Legionella'] else 'defrosting' if value_json.SystemOperationMode in ['Defrosting','Frost Protect'] else 'idle' if states('sensor.ecodan_ashp_prohibit_dhw')!='1' else 'off'}}",
-  "{%set mode=value_json.SystemOperationMode|lower%}{%set h_prhbt=not(states('sensor.ecodan_ashp_zone_1_heating_prohibit')|bool(false))%}{%set c_prhbt=not(states('sensor.ecodan_ashp_zone_1_cooling_prohibit')|bool(false))%}{%set wrkg=states('sensor.ecodan_ashp_zone_1_working')|bool(false)%}{%if mode in ['defrosting','frost protect']%}defrosting{%elif ((h_prhbt or c_prhbt) and not(wrkg)) or mode in ['hot water','legionella']%}idle{%else%}{{mode}}{%endif%}",
-  "{%set mode=value_json.SystemOperationMode|lower%}{%set h_prhbt=not(states('sensor.ecodan_ashp_zone_2_heating_prohibit')|bool(false))%}{%set c_prhbt=not(states('sensor.ecodan_ashp_zone_2_cooling_prohibit')|bool(false))%}{%set wrkg=states('sensor.ecodan_ashp_zone_2_working')|bool(false)%}{%if mode in ['defrosting','frost protect']%}defrosting{%elif ((h_prhbt or c_prhbt) and not(wrkg)) or mode in ['hot water','legionella']%}idle{%else%}{{mode}}{%endif%}",
-  "{%set mode=value_json.SystemOperationMode|lower%}{%set h_prhbt=not(states('sensor.ecodan_ashp_zone_1_heating_prohibit')|bool(false))%}{%set c_prhbt=not(states('sensor.ecodan_ashp_zone_1_cooling_prohibit')|bool(false))%}{%set wrkg=states('sensor.ecodan_ashp_zone_1_working')|bool(false)%}{%if mode in ['defrosting','frost protect']%}defrosting{%elif ((h_prhbt or c_prhbt) and not(wrkg)) or mode in ['hot water','legionella']%}idle{%else%}{{mode}}{%endif%}",
-  "{%set mode=value_json.SystemOperationMode|lower%}{%set h_prhbt=not(states('sensor.ecodan_ashp_zone_2_heating_prohibit')|bool(false))%}{%set c_prhbt=not(states('sensor.ecodan_ashp_zone_2_cooling_prohibit')|bool(false))%}{%set wrkg=states('sensor.ecodan_ashp_zone_2_working')|bool(false)%}{%if mode in ['defrosting','frost protect']%}defrosting{%elif ((h_prhbt or c_prhbt) and not(wrkg)) or mode in ['hot water','legionella']%}idle{%else%}{{mode}}{%endif%}",
+  "{%set m=value_json.SystemOperationMode%}{{'heating' if m in ['Hot Water','Legionella'] else 'defrosting' if m in ['Defrosting','Frost Protect'] else 'idle' if value_json.ProhibitDHW|default(1)|int(1)==0 else 'off'}}",
+  "{%set m=value_json.SystemOperationMode|lower%}{%set h=value_json.ProhibitHeating|default(1)|int(1)==0%}{%set c=value_json.ProhibitCooling|default(1)|int(1)==0%}{%set w=value_json.TwoZone_Z1Working|default(0)|int(0)==1%}{%if m in ['defrosting','frost protect']%}defrosting{%elif m in ['hot water','legionella']%}idle{%elif not(h or c)%}off{%elif not w%}idle{%elif m in ['heating','heating eco']%}heating{%elif m=='cooling'%}cooling{%else%}idle{%endif%}",
+  "{%set m=value_json.SystemOperationMode|lower%}{%set h=value_json.ProhibitHeating|default(1)|int(1)==0%}{%set c=value_json.ProhibitCooling|default(1)|int(1)==0%}{%set w=value_json.TwoZone_Z2Working|default(0)|int(0)==1%}{%if m in ['defrosting','frost protect']%}defrosting{%elif m in ['hot water','legionella']%}idle{%elif not(h or c)%}off{%elif not w%}idle{%elif m in ['heating','heating eco']%}heating{%elif m=='cooling'%}cooling{%else%}idle{%endif%}",
+  "{%set m=value_json.SystemOperationMode|lower%}{%set h=value_json.ProhibitHeating|default(1)|int(1)==0%}{%set c=value_json.ProhibitCooling|default(1)|int(1)==0%}{%set w=value_json.TwoZone_Z1Working|default(0)|int(0)==1%}{%if m in ['defrosting','frost protect']%}defrosting{%elif m in ['hot water','legionella']%}idle{%elif not(h or c)%}off{%elif not w%}idle{%elif m in ['heating','heating eco']%}heating{%elif m=='cooling'%}cooling{%else%}idle{%endif%}",
+  "{%set m=value_json.SystemOperationMode|lower%}{%set h=value_json.ProhibitHeating|default(1)|int(1)==0%}{%set c=value_json.ProhibitCooling|default(1)|int(1)==0%}{%set w=value_json.TwoZone_Z2Working|default(0)|int(0)==1%}{%if m in ['defrosting','frost protect']%}defrosting{%elif m in ['hot water','legionella']%}idle{%elif not(h or c)%}off{%elif not w%}idle{%elif m in ['heating','heating eco']%}heating{%elif m=='cooling'%}cooling{%else%}idle{%endif%}"
 };
 
 const char MQTT_SELECT_VALUE_TEMPLATE[][480] PROGMEM = {

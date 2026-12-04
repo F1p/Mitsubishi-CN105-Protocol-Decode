@@ -424,6 +424,7 @@ void SaveDHWBoostState(void);
 void RestoreDHWBoostState(void);
 void RestoreServerControlMode(void);
 void ExitServerControlMode(void);
+const char *SystemOperationModeText(void);
 void Zone1Report(void);
 void Zone2Report(void);
 void HotWaterReport(void);
@@ -2059,6 +2060,15 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
 }
 
 
+// System Operation Mode as published to HA, with the defrost override applied.
+// Shared by every report a climate entity reads, so all agree on the same value.
+const char *SystemOperationModeText(void) {
+  if (HeatPump.Status.Defrost == 2) {
+    return "Defrosting";
+  }
+  return SystemOperationModeString[HeatPump.Status.SystemOperationMode];
+}
+
 void Zone1Report(void) {
   JsonDocument doc;
   char Buffer[512];
@@ -2077,6 +2087,8 @@ void Zone1Report(void) {
   doc[F("FlowTemp")] = HeatPump.Status.Zone1FlowTemperature;
   doc[F("ReturnTemp")] = HeatPump.Status.Zone1ReturnTemperature;
   doc[F("InputType")] = ThermostatString[HeatPump.Status.ThermostatZ1];
+  doc[F("SystemOperationMode")] = SystemOperationModeText();  // For Zone 1 climate entities, so they read no other entity (#88)
+  doc[F("OpMode")] = HPControlModeString[HeatPump.Status.HeatCool];
   doc[F("HB_ID")] = Heart_Value;
 
   serializeJson(doc, Buffer);
@@ -2099,6 +2111,8 @@ void Zone2Report(void) {
   doc[F("FlowTemp")] = HeatPump.Status.Zone2FlowTemperature;
   doc[F("ReturnTemp")] = HeatPump.Status.Zone2ReturnTemperature;
   doc[F("InputType")] = ThermostatString[HeatPump.Status.ThermostatZ2];
+  doc[F("SystemOperationMode")] = SystemOperationModeText();  // For Zone 2 climate entities, so they read no other entity (#88)
+  doc[F("OpMode")] = HPControlModeString[HeatPump.Status.HeatCool];
   doc[F("HB_ID")] = Heart_Value;
 
   serializeJson(doc, Buffer);
@@ -2121,6 +2135,7 @@ void HotWaterReport(void) {
   doc[F("LegionellaSetpoint")] = HeatPump.Status.LegionellaSetpoint;
   doc[F("HotWaterMaxTDrop")] = HeatPump.Status.HotWaterMaximumTempDrop;
   doc[F("HotWaterPhase")] = DHWPhaseString[HeatPump.Status.DHWHeatSourcePhase];
+  doc[F("SystemOperationMode")] = SystemOperationModeText();  // For the DHW climate entity, so it reads no other entity (#88)
   doc[F("HB_ID")] = Heart_Value;
 
   serializeJson(doc, Buffer);
@@ -2324,11 +2339,7 @@ void SystemReport(void) {
   doc[F("CFrqs")].add(HeatPump.Status.Compressor3Freq);
   doc[F("CFrqs")].add(HeatPump.Status.Compressor4Freq);
   doc[F("SystemPower")] = SystemPowerModeString[HeatPump.Status.SystemPowerMode];
-  if (HeatPump.Status.Defrost == 2) {
-    doc[F("SystemOperationMode")] = "Defrosting";
-  } else {
-    doc[F("SystemOperationMode")] = SystemOperationModeString[HeatPump.Status.SystemOperationMode];
-  }
+  doc[F("SystemOperationMode")] = SystemOperationModeText();
   doc[F("HolidayMode")] = HeatPump.Status.HolidayModeActive;
   doc[F("FlowRate")] = HeatPump.Status.PrimaryFlowRate;
   doc[F("PumpPWM")] = HeatPump.Status.PrimaryWaterPumpSpeed;

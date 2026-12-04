@@ -746,7 +746,7 @@ void readSettingsFromConfig() {
 
       // Climate
       if (i >= 105 && i < 110) {
-        Config["default_entity_id"] = String(MQTT_OBJECT_ID[i - 105]);
+        Config["default_entity_id"] = "climate." + String(MQTT_OBJECT_ID[i - 105]);  // HA needs the domain, or it names it climate.unnamed_device_N (#88)
         if (i >= 105 && i < 108) {
           Config["curr_temp_t"] = BASETOPIC + String(MQTT_TOPIC[i - 101]);
           Config["curr_temp_tpl"] = String(MQTT_SENSOR_VALUE_TEMPLATE[25]);
@@ -771,9 +771,9 @@ void readSettingsFromConfig() {
         Config["temp_step"] = MQTT_CLIMATE_TEMP_STEP[i - 105];
         Config["precision"] = MQTT_CLIMATE_PRECISION[i - 105];
         Config["init"] = MQTT_CLIMATE_INITAL[i - 105];
-        Config["act_t"] = BASETOPIC + String(MQTT_TOPIC[2]);
+        Config["act_t"] = BASETOPIC + String(MQTT_TOPIC[MQTT_CLIMATE_STATUS_TOPIC[i - 105]]);  // DHW/Zone topic carries every field the templates use (#88)
         Config["act_tpl"] = String(MQTT_CLIMATE_MODE_STATE_TEMPLATE[i - 105]);
-        Config["mode_stat_t"] = BASETOPIC + String(MQTT_TOPIC[8]);
+        Config["mode_stat_t"] = BASETOPIC + String(MQTT_TOPIC[MQTT_CLIMATE_STATUS_TOPIC[i - 105]]);
         Config["mode_stat_tpl"] = String(MQTT_CLIMATE_STATE_TOPIC[i - 105]);
         if (i == 105) {
           Config["modes"][0] = "heat";
@@ -1023,7 +1023,7 @@ void readSettingsFromConfig() {
       // Main Climate
       if (i == AC_CLIMATE_ENTITY) {
         const int MinTemp = ACMinTemp();  // 10C in Heat mode, otherwise 16C
-        Config["default_entity_id"] = String(MQTT_OBJECT_ID[1]);
+        Config["default_entity_id"] = "climate." + String(MQTT_OBJECT_ID[1]);  // HA needs the domain (#88)
         Config["curr_temp_t"] = BASETOPIC + String("/Status/AC");  // Shortened from curr_temp_topic
         Config["curr_temp_tpl"] = "{{ value_json.RoomTemp }}";
 
