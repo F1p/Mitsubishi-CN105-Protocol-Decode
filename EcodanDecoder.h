@@ -113,8 +113,10 @@ const char FltCodeLetterTwo[22][2] = { "0", "1", "2", "3", "4", "5", "6", "7", "
 #define FTC4 1
 #define FTC5 2
 #define FTC6 3
+#define FTCx 4
 #define FTC7 5
-const char FTCString[6][6] = { "FTC2B", "FTC4", "FTC5", "FTC6", "", "FTC7" };
+#define FTC8 7
+const char FTCString[8][7] = { "FTC2B", "FTC4", "FTC5", "FTC6", "FTCx", "FTC7", "FTCy", "FTC8" };
 
 
 // System Flags

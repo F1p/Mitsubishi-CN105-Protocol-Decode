@@ -117,7 +117,7 @@ void ECODAN::StopStateMachine(void) {
 
 void ECODAN::StatusSVCMachine(void) {
   if (CurrentSVCMessage > 0) {
-    if (Status.FTCVersion == FTC7 && Status.OutdoorExtendedSensors) {
+    if (Status.OutdoorExtendedSensors) {
       if (Status.HasGeodan && (ActiveServiceCodeFTC7[CurrentSVCMessage - 1]) == 23) {
         WriteServiceCodeCMD(27);
         WriteServiceCodeCMD(28);
@@ -140,7 +140,7 @@ void ECODAN::StatusSVCMachine(void) {
     }
 
     CurrentSVCMessage++;
-    if (Status.FTCVersion == FTC7 && Status.OutdoorExtendedSensors) {
+    if (Status.OutdoorExtendedSensors) {
       CurrentSVCMessage %= NUMBER_SVC_COMMANDS_FTC7;  // Once none left
     } else {
       if (!SVCPopulated) {
