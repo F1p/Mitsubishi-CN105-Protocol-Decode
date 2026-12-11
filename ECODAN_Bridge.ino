@@ -2087,7 +2087,9 @@ void Zone1Report(void) {
   doc[F("FlowTemp")] = HeatPump.Status.Zone1FlowTemperature;
   doc[F("ReturnTemp")] = HeatPump.Status.Zone1ReturnTemperature;
   doc[F("InputType")] = ThermostatString[HeatPump.Status.ThermostatZ1];
-  doc[F("SystemOperationMode")] = SystemOperationModeText();  // For Zone 1 climate entities, so they read no other entity (#88)
+  doc[F("SystemOperationMode")] = SystemOperationModeString[HeatPump.Status.SystemOperationMode];  // For Zone 1 climate entities: the mode the FTC is running, not overridden by defrost (#88)
+  doc[F("Defrost")] = DefrostModeString[HeatPump.Status.Defrost];  // Defrosting is shown only on the climate entity that was operating
+  doc[F("SystemPower")] = SystemPowerModeString[HeatPump.Status.SystemPowerMode];  // Standby shows the climate action as Off
   doc[F("OpMode")] = HPControlModeString[HeatPump.Status.HeatCool];
   doc[F("HB_ID")] = Heart_Value;
 
@@ -2111,7 +2113,9 @@ void Zone2Report(void) {
   doc[F("FlowTemp")] = HeatPump.Status.Zone2FlowTemperature;
   doc[F("ReturnTemp")] = HeatPump.Status.Zone2ReturnTemperature;
   doc[F("InputType")] = ThermostatString[HeatPump.Status.ThermostatZ2];
-  doc[F("SystemOperationMode")] = SystemOperationModeText();  // For Zone 2 climate entities, so they read no other entity (#88)
+  doc[F("SystemOperationMode")] = SystemOperationModeString[HeatPump.Status.SystemOperationMode];  // For Zone 2 climate entities: the mode the FTC is running, not overridden by defrost (#88)
+  doc[F("Defrost")] = DefrostModeString[HeatPump.Status.Defrost];  // Defrosting is shown only on the climate entity that was operating
+  doc[F("SystemPower")] = SystemPowerModeString[HeatPump.Status.SystemPowerMode];  // Standby shows the climate action as Off
   doc[F("OpMode")] = HPControlModeString[HeatPump.Status.HeatCool];
   doc[F("HB_ID")] = Heart_Value;
 
@@ -2135,7 +2139,9 @@ void HotWaterReport(void) {
   doc[F("LegionellaSetpoint")] = HeatPump.Status.LegionellaSetpoint;
   doc[F("HotWaterMaxTDrop")] = HeatPump.Status.HotWaterMaximumTempDrop;
   doc[F("HotWaterPhase")] = DHWPhaseString[HeatPump.Status.DHWHeatSourcePhase];
-  doc[F("SystemOperationMode")] = SystemOperationModeText();  // For the DHW climate entity, so it reads no other entity (#88)
+  doc[F("SystemOperationMode")] = SystemOperationModeString[HeatPump.Status.SystemOperationMode];  // For the DHW climate entity: the mode the FTC is running, not overridden by defrost (#88)
+  doc[F("Defrost")] = DefrostModeString[HeatPump.Status.Defrost];  // Defrosting is shown only on the climate entity that was operating
+  doc[F("SystemPower")] = SystemPowerModeString[HeatPump.Status.SystemPowerMode];  // Standby shows the climate action as Off
   doc[F("HB_ID")] = Heart_Value;
 
   serializeJson(doc, Buffer);
