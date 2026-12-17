@@ -930,10 +930,12 @@ void readSettingsFromConfig() {
         } else if (i == 125) {  // Interlock Zone2 Mode with Complex 2 Zone only
           Config["avty"]["t"] = BASETOPIC + String(MQTT_TOPIC[9]);
           Config["avty"]["val_tpl"] = String(MQTT_NUMBER_AVAIL_TEMPLATE[1]);
-        } else if (i == 130) {  // Interlock Compressor Capacity Limit with FTC6 or higher, and the LWT
+        } else if (i == 130) {  // Interlock Compressor Capacity Limit with FTC6 or higher, Heating or Cooling running, and the LWT
           Config["avty"][0]["t"] = BASETOPIC + String(MQTT_TOPIC[0]);
           Config["avty"][1]["t"] = BASETOPIC + String(MQTT_TOPIC[1]);
           Config["avty"][1]["val_tpl"] = String(MQTT_NUMBER_AVAIL_TEMPLATE[3]);
+          Config["avty"][2]["t"] = BASETOPIC + String(MQTT_TOPIC[3]);  // Advanced, as SystemOperationMode on the System topic reads "Defrosting" during a defrost
+          Config["avty"][2]["val_tpl"] = String(MQTT_NUMBER_AVAIL_TEMPLATE[4]);
           Config["avty_mode"] = "all";
         } else {  // Everything else LWT
           Config["avty"]["t"] = BASETOPIC + String(MQTT_TOPIC[0]);

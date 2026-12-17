@@ -80,7 +80,7 @@ data:
 
 ## 1. Anti-stop flow following (heating)
 
-**When it runs.** Once each time a full read of the FTC completes, while all of these are true:
+**When it runs.** Once each time a full read of the FTC completes (about every 30 seconds), and also straight away when a new flow temperature reading is higher than the last one and more than 0.5C above the setpoint. All of these must be true:
 * Short Cycle Protection is on
 * The compressor is running in space heating, and Zone 1 is in Heating Flow mode
 * The Zone 1 flow setpoint is above 0
@@ -93,11 +93,13 @@ data:
 
 | Flow temperature minus flow setpoint | Action |
 |-------|------------------|
+| More than 0.5C, and the flow is rising fast (1.0C in one reading, or a second 0.5C step within 10 seconds) | **Jump**: setpoint = flow + 3.0C, limited to the ceiling |
 | 1.5C or more (getting close to the 2.0C stop) | **Raise**: setpoint = flow - 1.0C |
 | Between 0.5C and 1.5C | **Hold**, no change |
 | 0.5C or less, on **two reads in a row**, and the setpoint is above the starting point | **Lower**: setpoint = flow - 1.0C |
 
 * The new setpoint is an absolute value, so it can move more than 0.5C in one write
+* The flow can rise fast just after the compressor starts, or if the water flow rate drops. It can then pass the 2.0C limit within seconds, which is too quick to follow in steps. The setpoint comes back down in the normal way afterwards
 * The setpoint is never lowered below the starting point, and never raised above the starting point + Max Flow Overshoot (or the floor ceiling, see below)
 * A new setpoint is only written if it differs from the current one by 0.25C or more, because each write to the FTC is disruptive. The two-read wait before lowering is for the same reason
 * While following is active, the Onboard Compensation Curve keeps calculating every 5 minutes but does not write its value to the FTC
