@@ -82,7 +82,7 @@
 
 #endif  // ESP8266 || ESP32
 
-String FirmwareVersion = "7.1.4";
+String FirmwareVersion = "7.1.5";
 String LatestFirmwareVersion;
 
 // Language for OTA Check
@@ -207,6 +207,7 @@ const float PostDHW_Descent_Offset = 0.5;        // During the letdown the flow 
 // -- Floor-aware Anti-Stop Flow Following (7.1.3) -- //
 const float FOLLOW_MARGIN = 1.0;                      // Following holds FSP this far below the measured flow (fewest FTC frequency step-ups in logged data)
 const float FOLLOW_STEP_UP_ERR = 1.5;                 // Follow up once flow - FSP reaches this (the FTC stops the outdoor unit at > +2.0C, flow reads in 0.5C steps)
+const float FOLLOW_FAST_LEAD = 3.0;                   // On a fast flow rise the FSP goes this far ABOVE the flow, limited by the ceiling (#91)
 const float FOLLOW_STEP_DOWN_ERR = 0.5;               // Follow down once flow - FSP falls to this, before it reaches 0 (logged: ~30+ step-ups/h with flow at or below FSP)
 const int FLOOR_BUCKETS = 41;                         // 1C outdoor buckets, -20C .. +20C (clamped at the ends)
 const int FLOOR_MIN_VALID_HZ = 10;                    // Lowest frequency accepted as a floor. Some compressors reduce to 16Hz, so nothing above this is assumed
@@ -424,7 +425,7 @@ void SaveDHWBoostState(void);
 void RestoreDHWBoostState(void);
 void RestoreServerControlMode(void);
 void ExitServerControlMode(void);
-const char *SystemOperationModeText(void);
+const char* SystemOperationModeText(void);
 void Zone1Report(void);
 void Zone2Report(void);
 void HotWaterReport(void);
@@ -1119,7 +1120,9 @@ void loop() {
   // Not during the post DHW letdown: its setpoint sits below the flow on purpose, and this block would step it back up against the letdown.
   if (HeatPump.Status.HasAnsweredDips && HeatPump.Status.CompressorFrequency > 0 && HeatPump.Status.Zone1FlowTemperatureSetpoint > 0 && (HeatPump.Status.SystemOperationMode == 2 || HeatPump.Status.SystemOperationMode == 3) && unitSettings.shortcycleprotectionenabled && !PostDHWTimer) {
     if (HeatPump.Status.HeatCool == 0 && HeatPump.Status.HeatingControlModeZ1 == 1) {  // Heating and Fixed Flow
-      // 7.1.3: handled once per completed FTC read by HeatingFlowFollower() (absolute target, floor aware), not on every loop pass
+      // HeatingFlowFollower() runs once per completed FTC read (HeatPumpQueryStateEngine), which is too slow when the flow rises quickly (#91).
+      // So also call it here on each new higher flow temperature. Not on every loop pass: it counts its calls before lowering the setpoint
+      if ((ControlFlowTemperature() - HeatPump.Status.Zone1FlowTemperatureSetpoint > FOLLOW_STEP_DOWN_ERR + 0.05f) && (FlowTemp_Last < ControlFlowTemperature())) { HeatingFlowFollower(); }
     } else if (HeatPump.Status.HeatCool == 1 && HeatPump.Status.HeatingControlModeZ1 == HEATING_CONTROL_MODE_COOL_FLOW_TEMP) {  // Cooling and Fixed Flow
       if ((ControlFlowTemperature() - HeatPump.Status.Zone1FlowTemperatureSetpoint < -1.0) && (FlowTemp_Last > ControlFlowTemperature())) {
         // On entry of a new high flow temperature
@@ -1963,6 +1966,18 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
     }
     shouldSaveConfig = true;  // Write the data to onboard JSON file so if device reboots it is saved
     ActiveControlReport();
+  } else if ((Topic == MQTTCommandSystemCompCapLimit) || (Topic == MQTTCommand2SystemCompCapLimit)) {
+    // 0% stops the compressor, and toFloat() returns 0 for an empty or text payload, so anything that is not a number is ignored
+    if (Payload.length() > 0 && isDigit(Payload[0])) {
+      MQTTWriteReceived("MQTT Set Compressor Capacity Limit", 16);
+      float Request = constrain(Payload.toFloat(), 0.0f, 100.0f);
+      int Limit = ((int)Request / 10) * 10;           // 10% steps, rounded down
+      if (Request > 0 && Limit == 0) { Limit = 10; }  // Only an exact 0 stops the compressor
+      HeatPump.SetCompressorCapacity(Limit);
+      HeatPump.Status.CapacityLimit = Limit;
+    } else {
+      DEBUG_PRINTLN(F("Compressor Capacity Limit rejected: must be 0 to 100"));
+    }
   }
   // Air to Air Commands
   else if ((Topic == MQTTCommandAC) || (Topic == MQTTCommand2AC)) {
@@ -2062,7 +2077,7 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
 
 // System Operation Mode as published to HA, with the defrost override applied.
 // Shared by every report a climate entity reads, so all agree on the same value.
-const char *SystemOperationModeText(void) {
+const char* SystemOperationModeText(void) {
   if (HeatPump.Status.Defrost == 2) {
     return "Defrosting";
   }
@@ -2088,8 +2103,8 @@ void Zone1Report(void) {
   doc[F("ReturnTemp")] = HeatPump.Status.Zone1ReturnTemperature;
   doc[F("InputType")] = ThermostatString[HeatPump.Status.ThermostatZ1];
   doc[F("SystemOperationMode")] = SystemOperationModeString[HeatPump.Status.SystemOperationMode];  // For Zone 1 climate entities: the mode the FTC is running, not overridden by defrost (#88)
-  doc[F("Defrost")] = DefrostModeString[HeatPump.Status.Defrost];  // Defrosting is shown only on the climate entity that was operating
-  doc[F("SystemPower")] = SystemPowerModeString[HeatPump.Status.SystemPowerMode];  // Standby shows the climate action as Off
+  doc[F("Defrost")] = DefrostModeString[HeatPump.Status.Defrost];                                  // Defrosting is shown only on the climate entity that was operating
+  doc[F("SystemPower")] = SystemPowerModeString[HeatPump.Status.SystemPowerMode];                  // Standby shows the climate action as Off
   doc[F("OpMode")] = HPControlModeString[HeatPump.Status.HeatCool];
   doc[F("HB_ID")] = Heart_Value;
 
@@ -2114,8 +2129,8 @@ void Zone2Report(void) {
   doc[F("ReturnTemp")] = HeatPump.Status.Zone2ReturnTemperature;
   doc[F("InputType")] = ThermostatString[HeatPump.Status.ThermostatZ2];
   doc[F("SystemOperationMode")] = SystemOperationModeString[HeatPump.Status.SystemOperationMode];  // For Zone 2 climate entities: the mode the FTC is running, not overridden by defrost (#88)
-  doc[F("Defrost")] = DefrostModeString[HeatPump.Status.Defrost];  // Defrosting is shown only on the climate entity that was operating
-  doc[F("SystemPower")] = SystemPowerModeString[HeatPump.Status.SystemPowerMode];  // Standby shows the climate action as Off
+  doc[F("Defrost")] = DefrostModeString[HeatPump.Status.Defrost];                                  // Defrosting is shown only on the climate entity that was operating
+  doc[F("SystemPower")] = SystemPowerModeString[HeatPump.Status.SystemPowerMode];                  // Standby shows the climate action as Off
   doc[F("OpMode")] = HPControlModeString[HeatPump.Status.HeatCool];
   doc[F("HB_ID")] = Heart_Value;
 
@@ -2140,8 +2155,8 @@ void HotWaterReport(void) {
   doc[F("HotWaterMaxTDrop")] = HeatPump.Status.HotWaterMaximumTempDrop;
   doc[F("HotWaterPhase")] = DHWPhaseString[HeatPump.Status.DHWHeatSourcePhase];
   doc[F("SystemOperationMode")] = SystemOperationModeString[HeatPump.Status.SystemOperationMode];  // For the DHW climate entity: the mode the FTC is running, not overridden by defrost (#88)
-  doc[F("Defrost")] = DefrostModeString[HeatPump.Status.Defrost];  // Defrosting is shown only on the climate entity that was operating
-  doc[F("SystemPower")] = SystemPowerModeString[HeatPump.Status.SystemPowerMode];  // Standby shows the climate action as Off
+  doc[F("Defrost")] = DefrostModeString[HeatPump.Status.Defrost];                                  // Defrosting is shown only on the climate entity that was operating
+  doc[F("SystemPower")] = SystemPowerModeString[HeatPump.Status.SystemPowerMode];                  // Standby shows the climate action as Off
   doc[F("HB_ID")] = Heart_Value;
 
   serializeJson(doc, Buffer);
@@ -2243,11 +2258,11 @@ void SystemReport(void) {
 
   if (HeatPump.Status.ImmersionActive == 1 || HeatPump.Status.Booster1Active == 1 || HeatPump.Status.Booster2Active == 1) {  // Account for Immersion or Booster Instead of HP
     Non_HP_Mode = true;
-    if (CompressorFrequency == 0) {                                                // Heater-only running (no compressor): the estimate above is only standby draw, and an immersion is not seen by the primary loop deltaT
-      if (!MeteredInput && HeatPump.Status.InputPower > 0) { EstInputPower = HeatPump.Status.InputPower; }                    // Uses Booster/Immersion Size in MRC (kW only, not with a meter fitted)
+    if (CompressorFrequency == 0) {                                                                                            // Heater-only running (no compressor): the estimate above is only standby draw, and an immersion is not seen by the primary loop deltaT
+      if (!MeteredInput && HeatPump.Status.InputPower > 0) { EstInputPower = HeatPump.Status.InputPower; }                     // Uses Booster/Immersion Size in MRC (kW only, not with a meter fitted)
       if (!MeteredOutput && HeatPump.Status.OutputPower > 0) { OutputPower = HeatOutputPower = HeatPump.Status.OutputPower; }  // Resistive heater: output follows the FTC reported heater power (kW only)
-    } else {                                                                       // Compressor running with Booster assist
-      if (EstInputPower == 0 && !MeteredInput) { EstInputPower = HeatPump.Status.InputPower; }                                // Uses Booster/Immersion Size in MRC (kW only)
+    } else {                                                                                                                   // Compressor running with Booster assist
+      if (EstInputPower == 0 && !MeteredInput) { EstInputPower = HeatPump.Status.InputPower; }                                 // Uses Booster/Immersion Size in MRC (kW only)
       if (OutputPower == 0 && !MeteredOutput) { OutputPower = HeatOutputPower = HeatPump.Status.OutputPower; }                 // (kW only)
     }
   }
@@ -2339,6 +2354,7 @@ void SystemReport(void) {
   doc[F("EstDHWOutputPower")] = round2(DHWOutputPower);
   doc[F("EstCoolOutputPower")] = round2(CoolOutputPower);
   doc[F("Instant_CoP")] = round2(Instant_CoP);
+  doc[F("CompressorLimit")] = HeatPump.Status.CapacityLimit;  // % the FTC is sending to the outdoor unit, 100 = no limit
   doc[F("Compressor")] = CompressorFrequency;
   doc[F("CFrqs")].add(HeatPump.Status.Compressor1Freq);  // Cascade Array of Comp Frequency
   doc[F("CFrqs")].add(HeatPump.Status.Compressor2Freq);
@@ -2774,7 +2790,8 @@ void ConfigurationReport(void) {
   if (HeatPump.SVCPopulated || HeatPump.Status.Fan2RPM != 0) { doc[F("Fan2RPM")] = HeatPump.Status.Fan2RPM; }
   if (HeatPump.SVCPopulated || HeatPump.Status.LEVA != 0) { doc[F("LEVA")] = HeatPump.Status.LEVA; }
   if (HeatPump.SVCPopulated || HeatPump.Status.LEVB != 0) { doc[F("LEVB")] = HeatPump.Status.LEVB; }
-  if (HeatPump.SVCPopulated || HeatPump.Status.HasR290DualComp) { doc[F("LEVC")] = HeatPump.Status.LEVC; }  // Only Applies to multi-compressor units e.g. R290
+  if (HeatPump.SVCPopulated || HeatPump.Status.HasR290DualComp) { doc[F("LEVC")] = HeatPump.Status.LEVC; }                  // Only Applies to multi-compressor units e.g. R290
+  //if (HeatPump.SVCPopulated || HeatPump.Status.HasR290DualComp) { doc[F("R290FixedRun")] = HeatPump.Status.Contactor52C; }  // Only Applies to multi-compressor units e.g. R290
   if (HeatPump.SVCPopulated || HeatPump.Status.TH33 != 0) { doc[F("TH33")] = HeatPump.Status.TH33; }
 
   doc[F("HB_ID")] = Heart_Value;
@@ -3283,7 +3300,7 @@ bool GetZ1Room(float& room, float& setpoint) {
   return (room > 0 && setpoint > 0);  // Not saved, 0 until supplied after a reboot
 }
 
-// Anti-Stop flow following for Zone 1, heating, fixed flow. Called once per completed FTC read (after LearnFloor).
+// Anti-Stop flow following for Zone 1, heating, fixed flow. Called once per completed FTC read (after LearnFloor), and from loop() on each new higher flow temperature.
 // Writes an absolute FSP target (flow - FOLLOW_MARGIN) between the base (curve, or the user's FSP when the curve is off) and a ceiling:
 //   - not at floor: base + max_flow_overshoot (as 7.1.2), so the FTC is still pushed to reduce frequency
 //   - at the learned floor with floor_allowance > max_flow_overshoot: base + floor_allowance (max FlowTempMax), so the flow can reach
@@ -3343,10 +3360,24 @@ void HeatingFlowFollower(void) {
     ceiling = fsp;  // Left the floor with the FSP above the normal cap: hold, do not pull it down
   }
 
+  // Fast rise (compressor start, or the water flow rate drops): 1.0C in one reading, or a second 0.5C step within 10s. Only true when called from loop(),
+  // which updates FlowTemp_Last after the call
+  static float RiseFlow = 0;
+  static unsigned long RiseMs = 0;
+  bool fastRise = false;
+  if (flow > FlowTemp_Last) {
+    fastRise = (flow - FlowTemp_Last >= 0.95f) || (flow > RiseFlow && millis() - RiseMs < 10000);
+    RiseFlow = flow;
+    RiseMs = millis();
+  }
+
   // Target
   float target = fsp;
   if (FloorRunEnded) {
     target = base;
+  } else if (fastRise) {  // No time for steps: go above the flow
+    target = flow + FOLLOW_FAST_LEAD;
+    FollowLowReads = 0;
   } else if (err >= FOLLOW_STEP_UP_ERR - 0.05f) {  // Approaching the +2.0C stop: follow up
     target = flow - FOLLOW_MARGIN;
     FollowLowReads = 0;

@@ -55,7 +55,6 @@ uint8_t BufferArray[][17] = { {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {} };
 ECODANDECODER::ECODANDECODER(void) {
   memset(&RxMessage, 0, sizeof(MessageStruct));
   memset(&Status, 0, sizeof(EcodanStatus));
-
   Preamble[0] = 0x02;
   Preamble[1] = 0x7a;
 }
@@ -389,13 +388,14 @@ void ECODANDECODER::Process0x04(uint8_t *Buffer, EcodanStatus *Status) {
 
 void ECODANDECODER::Process0x05(uint8_t *Buffer, EcodanStatus *Status) {
   uint8_t HotWaterBoost, DHWActive;
-  uint8_t DHWHeatSourcePhase;
+  uint8_t DHWHeatSourcePhase, CapacityLimit;
 
   for (int i = 1; i < 16; i++) {
     Array0x05[i] = Buffer[i];
   }
 
   //if (Buffer[5] == 7)         // Eco Hot Water Running
+  CapacityLimit = (Buffer[5] == 0) ? 100 : (Buffer[5] >= 10) ? 0 : Buffer[5] * 10;  // Capacity Limiting 0 = 100 %, 1..9 = 10..90 %, 10 = 0 %. Stored as %
   //HeatSource = Buffer[6];     // 0 = H/P, 1 = IH, 2 = BH, 3 = IH + BH, 4 = Boiler but doesn't seem to change
   DHWHeatSourcePhase = Buffer[7];  // Heat Source Phase for DHW (0 = Normal, 1 = HP, 2 = Immersion or Booster)
   if (DHWHeatSourcePhase != 0) {
@@ -405,6 +405,7 @@ void ECODANDECODER::Process0x05(uint8_t *Buffer, EcodanStatus *Status) {
   }
   //Unknown = Buffer[9];        // Always 6?
 
+  Status->CapacityLimit = CapacityLimit;
   //Status->HeatSource = HeatSource;
   Status->DHWHeatSourcePhase = DHWHeatSourcePhase;
   Status->DHWActive = DHWActive;
@@ -1032,6 +1033,11 @@ void ECODANDECODER::Process0xA3(uint8_t *Buffer, EcodanStatus *Status) {
     } else if (ServiceCode == 28) {
       Status->TH34 = ExtractInt16_v2_Signed(Buffer, 4);
       Status->HasGeodan = true;
+    } else if (ServiceCode == 54) {
+      uint8_t act = Buffer[4];                     // Low byte holds both digits
+      Status->ActuatorState1 = act & 0x0F;         // SV1=1, 21S4=2, Comp=4, Warm-up=8
+      Status->ActuatorState2 = (act >> 4) & 0x0F;  // 52C=1, SV2=2, SS=4
+      Status->Contactor52C = (act & 0x10) != 0;
     } else if (ServiceCode == 70) {
       Status->OutdoorUnitCapacity = Buffer[4];
     } else if (ServiceCode == 90) {
@@ -1306,6 +1312,27 @@ void ECODANDECODER::EncodeForcedDHW(uint8_t OnOff) {
   TxMessage.Payload[0] = TX_MESSAGE_CONTROLLER;
   TxMessage.Payload[1] = TX_MESSAGE_SETTING_DHW_Flag;
   TxMessage.Payload[3] = OnOff;
+}
+
+void ECODANDECODER::EncodeCompressorCapacity(uint8_t Percent) {
+  // Set Compressor Capacity Limit
+  // Index: 0 = 100 %, 1..9 = 10..90 %, 10 = 0 %
+  uint8_t index;
+  if (Percent >= 100) {
+    index = 0;
+  } else if (Percent == 0) {
+    index = 10;
+  } else {
+    index = Percent / 10;
+    if (index < 1) index = 1;
+    if (index > 9) index = 9;
+  }
+
+  PayloadWipe();
+  TxMessage.Payload[0] = TX_MESSAGE_CONTROLLER;
+  TxMessage.Payload[1] = 0x00;
+  TxMessage.Payload[2] = TX_MESSAGE_SETTING_COMPCAP_Flag;
+  TxMessage.Payload[13] = index;
 }
 
 void ECODANDECODER::EncodeHolidayMode(uint8_t OnOff) {

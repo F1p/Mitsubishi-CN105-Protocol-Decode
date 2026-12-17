@@ -24,6 +24,7 @@
 
 #define TX_MESSAGE_SETTING_DHW_Flag 0x01
 #define TX_MESSAGE_SETTING_HOL_Flag 0x02
+#define TX_MESSAGE_SETTING_COMPCAP_Flag 0x04
 #define TX_MESSAGE_SETTING_DHW_INH_Flag 0x04
 #define TX_MESSAGE_SETTING_HEAT_Z1_INH_Flag 0x08
 #define TX_MESSAGE_SETTING_COOL_Z1_INH_Flag 0x10
@@ -167,7 +168,7 @@ typedef struct _EcodanStatus {
   uint8_t CompressorFrequency;
 
   // From Message 0x05
-  uint8_t DHWActive;
+  uint8_t DHWActive, CapacityLimit;  // CapacityLimit in % (100 = no limit, 0 = compressor stopped)
   uint8_t DHWHeatSourcePhase;
 
   // From Message 0x07
@@ -257,8 +258,11 @@ typedef struct _EcodanStatus {
   float DeliveredHotWaterEnergy;
 
   //From Message 0xa3
-  int16_t Fan1RPM, Fan2RPM, LEVA, LEVB, LEVC, LiquidTemp, TH4Discharge, CompOpTimes, Subcool, TH8HeatSink, TH6Pipe, TH32Pipe, TH32, TH33, TH34, Superheat, ServiceCodeReply;
+  //From Message 0xa3
+  int16_t Fan1RPM, Fan2RPM, LEVA, LEVB, LEVC, LiquidTemp, TH4Discharge, CompOpTimes, Subcool, TH8HeatSink, TH6Pipe, TH32Pipe, TH32, TH34, TH33, Superheat, ServiceCodeReply;
   uint8_t LastServiceCodeNumber, OutdoorUnitCapacity;
+  uint8_t ActuatorState1, ActuatorState2; 
+  bool Contactor52C;
   char OutdoorFirmware[6];
 
   //From Message 0xc9
@@ -287,6 +291,7 @@ public:
   void EncodeRoomThermostat(float Setpoint, uint8_t ControlMode, uint8_t Zone);
   void EncodeFlowTemperature(float Setpoint, uint8_t ControlMode, uint8_t Zone, float SetpointDHW);
   void EncodeForcedDHW(uint8_t OnOff);
+  void EncodeCompressorCapacity(uint8_t Percent);
   void EncodeHolidayMode(uint8_t OnOff);
   void EncodeFTCVersion(void);
   void EncodeServerControlMode(uint8_t OnOff, uint8_t DHW, uint8_t Z1H, uint8_t Z1C, uint8_t Z2H, uint8_t Z2C);

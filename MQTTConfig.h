@@ -51,6 +51,7 @@ String MQTT_COMMAND_SYSTEM_GLYCOL = MQTT_COMMAND_SYSTEM + "/Glycol";
 String MQTT_COMMAND_SYSTEM_SERVICE = MQTT_COMMAND_SYSTEM + "/Svc";
 String MQTT_COMMAND_SYSTEM_COMPCURVE = MQTT_COMMAND_SYSTEM + "/CompCurve";
 String MQTT_COMMAND_SYSTEM_ACTV_CTRL = MQTT_COMMAND_SYSTEM + "/ActiveControl";
+String MQTT_COMMAND_SYSTEM_COMPCAPLIMIT = MQTT_COMMAND_SYSTEM + "/CompCapLimit";
 String MQTT_COMMAND_SYSTEM_WEBPASS = MQTT_COMMAND_SYSTEM + "/WebPassword";
 
 String MQTTCommandZone1FlowSetpoint = MQTT_COMMAND_ZONE1_FLOW_SETPOINT;
@@ -79,6 +80,7 @@ String MQTTCommandSystemGlycol = MQTT_COMMAND_SYSTEM_GLYCOL;
 String MQTTCommandSystemService = MQTT_COMMAND_SYSTEM_SERVICE;
 String MQTTCommandSystemCompCurve = MQTT_COMMAND_SYSTEM_COMPCURVE;
 String MQTTCommandSystemActvCtrl = MQTT_COMMAND_SYSTEM_ACTV_CTRL;
+String MQTTCommandSystemCompCapLimit = MQTT_COMMAND_SYSTEM_COMPCAPLIMIT;
 String MQTTCommandSystemWebPass = MQTT_COMMAND_SYSTEM_WEBPASS;
 String MQTTCommandAC = MQTT_COMMAND_AC;
 
@@ -136,6 +138,7 @@ String MQTT_2_COMMAND_SYSTEM_GLYCOL = MQTT_2_COMMAND_SYSTEM + "/Glycol";
 String MQTT_2_COMMAND_SYSTEM_SERVICE = MQTT_2_COMMAND_SYSTEM + "/Svc";
 String MQTT_2_COMMAND_SYSTEM_COMPCURVE = MQTT_2_COMMAND_SYSTEM + "/CompCurve";
 String MQTT_2_COMMAND_SYSTEM_ACTV_CTRL = MQTT_2_COMMAND_SYSTEM + "/ActiveControl";
+String MQTT_2_COMMAND_SYSTEM_COMPCAPLIMIT = MQTT_2_COMMAND_SYSTEM + "/CompCapLimit";
 String MQTT_2_COMMAND_SYSTEM_WEBPASS = MQTT_2_COMMAND_SYSTEM + "/WebPassword";
 
 String MQTTCommand2Zone1FlowSetpoint = MQTT_2_COMMAND_ZONE1_FLOW_SETPOINT;
@@ -164,6 +167,7 @@ String MQTTCommand2SystemGlycol = MQTT_2_COMMAND_SYSTEM_GLYCOL;
 String MQTTCommand2SystemService = MQTT_2_COMMAND_SYSTEM_SERVICE;
 String MQTTCommand2SystemCompCurve = MQTT_2_COMMAND_SYSTEM_COMPCURVE;
 String MQTTCommand2SystemActvCtrl = MQTT_2_COMMAND_SYSTEM_ACTV_CTRL;
+String MQTTCommand2SystemCompCapLimit = MQTT_2_COMMAND_SYSTEM_COMPCAPLIMIT;
 String MQTTCommand2SystemWebPass = MQTT_2_COMMAND_SYSTEM_WEBPASS;
 String MQTTCommand2AC = MQTT_2_COMMAND_AC;
 
@@ -457,6 +461,7 @@ void readSettingsFromConfig() {
     MQTT_COMMAND_SYSTEM_SERVICE = MQTT_COMMAND_SYSTEM + "/Svc";
     MQTT_COMMAND_SYSTEM_COMPCURVE = MQTT_COMMAND_SYSTEM + "/CompCurve";
     MQTT_COMMAND_SYSTEM_ACTV_CTRL = MQTT_COMMAND_SYSTEM + "/ActiveControl";
+    MQTT_COMMAND_SYSTEM_COMPCAPLIMIT = MQTT_COMMAND_SYSTEM + "/CompCapLimit";
     MQTT_COMMAND_SYSTEM_WEBPASS = MQTT_COMMAND_SYSTEM + "/WebPassword";
 
     MQTTCommandZone1FlowSetpoint = MQTT_COMMAND_ZONE1_FLOW_SETPOINT;
@@ -485,6 +490,7 @@ void readSettingsFromConfig() {
     MQTTCommandSystemService = MQTT_COMMAND_SYSTEM_SERVICE;
     MQTTCommandSystemCompCurve = MQTT_COMMAND_SYSTEM_COMPCURVE;
     MQTTCommandSystemActvCtrl = MQTT_COMMAND_SYSTEM_ACTV_CTRL;
+    MQTTCommandSystemCompCapLimit = MQTT_COMMAND_SYSTEM_COMPCAPLIMIT;
     MQTTCommandSystemWebPass = MQTT_COMMAND_SYSTEM_WEBPASS;
     MQTTCommandAC = MQTT_COMMAND_AC;
   }
@@ -731,7 +737,7 @@ void readSettingsFromConfig() {
 
 
       // Sensors
-      if (i >= 0 && i < 105) {
+      if (i >= 0 && i < 106) {
         Config["stat_t"] = BASETOPIC + String(MQTT_TOPIC[MQTT_TOPIC_POS[i]]);                               // Needs a positioner
         if (MQTT_UNITS_POS[i] > 0) {                                                                        // If there is a unit
           Config["unit_of_meas"] = String(MQTT_SENSOR_UNITS[MQTT_UNITS_POS[i]]);                            // Publish Units
@@ -745,37 +751,37 @@ void readSettingsFromConfig() {
       }
 
       // Climate
-      if (i >= 105 && i < 110) {
-        Config["default_entity_id"] = "climate." + String(MQTT_OBJECT_ID[i - 105]);  // HA needs the domain, or it names it climate.unnamed_device_N (#88)
-        if (i >= 105 && i < 108) {
-          Config["curr_temp_t"] = BASETOPIC + String(MQTT_TOPIC[i - 101]);
+      if (i >= 106 && i < 111) {
+        Config["default_entity_id"] = "climate." + String(MQTT_OBJECT_ID[i - 106]);  // HA needs the domain, or it names it climate.unnamed_device_N (#88)
+        if (i >= 106 && i < 109) {
+          Config["curr_temp_t"] = BASETOPIC + String(MQTT_TOPIC[i - 102]);
           Config["curr_temp_tpl"] = String(MQTT_SENSOR_VALUE_TEMPLATE[25]);
-          Config["temp_cmd_t"] = BASETOPIC + String(MQTT_TOPIC[i - 93]);
-          Config["temp_stat_t"] = BASETOPIC + String(MQTT_TOPIC[i - 101]);
-          Config["temp_stat_tpl"] = String(MQTT_SENSOR_VALUE_TEMPLATE[106]);
-        } else if (i >= 108 && i < 110) {
+          Config["temp_cmd_t"] = BASETOPIC + String(MQTT_TOPIC[i - 94]);
+          Config["temp_stat_t"] = BASETOPIC + String(MQTT_TOPIC[i - 102]);
+          Config["temp_stat_tpl"] = String(MQTT_SENSOR_VALUE_TEMPLATE[107]);
+        } else if (i >= 109 && i < 111) {
           Config["curr_temp_t"] = BASETOPIC + String(MQTT_TOPIC[2]);
           Config["curr_temp_tpl"] = String(MQTT_SENSOR_VALUE_TEMPLATE[6]);
-          Config["temp_cmd_t"] = BASETOPIC + String(MQTT_TOPIC[i - 82]);
-          Config["temp_stat_t"] = BASETOPIC + String(MQTT_TOPIC[i - 103]);
-          Config["temp_stat_tpl"] = String(MQTT_SENSOR_VALUE_TEMPLATE[107]);
+          Config["temp_cmd_t"] = BASETOPIC + String(MQTT_TOPIC[i - 83]);
+          Config["temp_stat_t"] = BASETOPIC + String(MQTT_TOPIC[i - 104]);
+          Config["temp_stat_tpl"] = String(MQTT_SENSOR_VALUE_TEMPLATE[108]);
         }
         Config["temp_unit"] = String(MQTT_SENSOR_UNITS[9]);
-        if (HeatPump.Status.RefrigerantType == 2 && i == 105) {  // If R290 then DHW Max can be 70C
+        if (HeatPump.Status.RefrigerantType == 2 && i == 106) {  // If R290 then DHW Max can be 70C
           Config["max_temp"] = MQTT_CLIMATE_MAX[6];
         } else {
-          Config["max_temp"] = MQTT_CLIMATE_MAX[i - 105];
+          Config["max_temp"] = MQTT_CLIMATE_MAX[i - 106];
         }
 
-        Config["min_temp"] = MQTT_CLIMATE_MIN[i - 105];
-        Config["temp_step"] = MQTT_CLIMATE_TEMP_STEP[i - 105];
-        Config["precision"] = MQTT_CLIMATE_PRECISION[i - 105];
-        Config["init"] = MQTT_CLIMATE_INITAL[i - 105];
-        Config["act_t"] = BASETOPIC + String(MQTT_TOPIC[MQTT_CLIMATE_STATUS_TOPIC[i - 105]]);  // DHW/Zone topic carries every field the templates use (#88)
-        Config["act_tpl"] = String(MQTT_CLIMATE_MODE_STATE_TEMPLATE[i - 105]);
-        Config["mode_stat_t"] = BASETOPIC + String(MQTT_TOPIC[MQTT_CLIMATE_STATUS_TOPIC[i - 105]]);
-        Config["mode_stat_tpl"] = String(MQTT_CLIMATE_STATE_TOPIC[i - 105]);
-        if (i == 105) {
+        Config["min_temp"] = MQTT_CLIMATE_MIN[i - 106];
+        Config["temp_step"] = MQTT_CLIMATE_TEMP_STEP[i - 106];
+        Config["precision"] = MQTT_CLIMATE_PRECISION[i - 106];
+        Config["init"] = MQTT_CLIMATE_INITAL[i - 106];
+        Config["act_t"] = BASETOPIC + String(MQTT_TOPIC[MQTT_CLIMATE_STATUS_TOPIC[i - 106]]);  // DHW/Zone topic carries every field the templates use (#88)
+        Config["act_tpl"] = String(MQTT_CLIMATE_MODE_STATE_TEMPLATE[i - 106]);
+        Config["mode_stat_t"] = BASETOPIC + String(MQTT_TOPIC[MQTT_CLIMATE_STATUS_TOPIC[i - 106]]);
+        Config["mode_stat_tpl"] = String(MQTT_CLIMATE_STATE_TOPIC[i - 106]);
+        if (i == 106) {
           Config["modes"][0] = "heat";
           Config["modes"][1] = "off";
         } else {
@@ -790,21 +796,21 @@ void readSettingsFromConfig() {
       }
 
       // Switches
-      if (i >= 110 && i < 122) {
-        Config["stat_t"] = BASETOPIC + String(MQTT_TOPIC[MQTT_SWITCH_STATE_POS[i - 110]]);
+      if (i >= 111 && i < 123) {
+        Config["stat_t"] = BASETOPIC + String(MQTT_TOPIC[MQTT_SWITCH_STATE_POS[i - 111]]);
         Config["val_tpl"] = String(MQTT_SENSOR_VALUE_TEMPLATE[i - 2]);
-        if (i == 121) {
+        if (i == 122) {
           Config["cmd_t"] = BASETOPIC + String(MQTT_TOPIC[33]);
         } else {
-          Config["cmd_t"] = BASETOPIC + String(MQTT_TOPIC[i - 95]);
+          Config["cmd_t"] = BASETOPIC + String(MQTT_TOPIC[i - 96]);
         }
 
-        if (i == 111) {
+        if (i == 112) {
           Config["state_on"] = "On";
           Config["state_off"] = "Standby";
           Config["payload_on"] = "On";
           Config["payload_off"] = "Standby";
-        } else if (i == 121) {
+        } else if (i == 122) {
           Config["state_on"] = true;
           Config["state_off"] = false;
           Config["payload_on"] = "997";
@@ -822,14 +828,14 @@ void readSettingsFromConfig() {
 
 
       // Selects
-      if (i >= 122 && i < 127) {
-        Config["cmd_t"] = BASETOPIC + String(MQTT_TOPIC[i - 94]);
-        Config["stat_t"] = BASETOPIC + String(MQTT_TOPIC[i - 118]);
-        Config["val_tpl"] = String(MQTT_SELECT_VALUE_TEMPLATE[i - 122]);
-        if (i == 122) {  // DHW Modes
+      if (i >= 123 && i < 128) {
+        Config["cmd_t"] = BASETOPIC + String(MQTT_TOPIC[i - 95]);
+        Config["stat_t"] = BASETOPIC + String(MQTT_TOPIC[i - 119]);
+        Config["val_tpl"] = String(MQTT_SELECT_VALUE_TEMPLATE[i - 123]);
+        if (i == 123) {  // DHW Modes
           Config["options"][0] = HotWaterControlModeString[0];
           Config["options"][1] = HotWaterControlModeString[1];
-        } else if (i == 125) {  // Unit Sizes - for some reason it doesn't like doing this from PROGMEM in a loop on the 8266
+        } else if (i == 126) {  // Unit Sizes - for some reason it doesn't like doing this from PROGMEM in a loop on the 8266
           Config["stat_t"] = BASETOPIC + String(MQTT_TOPIC[1]);
           Config["options"][0] = "4.0";
           Config["options"][1] = "5.0";
@@ -842,7 +848,7 @@ void readSettingsFromConfig() {
           Config["options"][8] = "12.0";
           Config["options"][9] = "14.0";
           Config["options"][10] = "23.0";
-        } else if (i == 126) {  // Glycol Strengths
+        } else if (i == 127) {  // Glycol Strengths
           Config["stat_t"] = BASETOPIC + String(MQTT_TOPIC[1]);
           Config["options"][0] = "0%";
           Config["options"][1] = "10%";
@@ -864,7 +870,7 @@ void readSettingsFromConfig() {
 
 #ifdef ESP32
       // Update only on ESP32
-      if (i == 127) {
+      if (i == 128) {
         Config["stat_t"] = BASETOPIC + String(MQTT_TOPIC[34]);
         Config["dev_cla"] = String(MQTT_DEVICE_CLASS[8]);
         Config["l_ver_t"] = "{{ value_json.latest_version }}";
@@ -876,27 +882,59 @@ void readSettingsFromConfig() {
 #endif
 
       // Text (Web Interface Password)
-      if (i == 128) {
+      if (i == 129) {
         BuildWebPasswordEntity(Config, BASETOPIC);
         MQTT_DISCOVERY_TOPIC = String(MQTT_DISCOVERY_TOPICS[8]);
       }
 
+      // Number (Compressor Capacity Limit %)
+      if (i == 130) {
+        Config["cmd_t"] = BASETOPIC + String(MQTT_TOPIC[36]);
+        Config["stat_t"] = BASETOPIC + String(MQTT_TOPIC[2]);
+        Config["val_tpl"] = "{{ value_json.CompressorLimit }}";
+        Config["unit_of_meas"] = "%";
+        Config["min"] = 0;  // 0% = compressor stopped. Has to be in range as the FTC can report it, and HA rejects a state outside min/max
+        Config["max"] = 100;
+        Config["step"] = 10;
+        Config["mode"] = "box";  // Not a slider, so a stray drag cannot stop the compressor
+        Config["icon"] = "mdi:speedometer";
+        MQTT_DISCOVERY_TOPIC = String(MQTT_DISCOVERY_TOPICS[7]);
+      }
+
+      // Sensors (Water Pump 1 Power & Status), both decoded from PumpPwr
+      if (i >= 131 && i < 133) {
+        Config["stat_t"] = BASETOPIC + String(MQTT_TOPIC[2]);
+        Config["val_tpl"] = String(MQTT_PUMP_VALUE_TEMPLATE[i - 131]);
+        if (i == 131) {
+          Config["unit_of_meas"] = "W";
+          Config["dev_cla"] = String(MQTT_DEVICE_CLASS[3]);
+          Config["stat_cla"] = "measurement";
+        }
+        Config["icon"] = "mdi:pump";
+        MQTT_DISCOVERY_TOPIC = String(MQTT_DISCOVERY_TOPICS[0]);
+      }
+
       // Add Availability Topics
-      if (i >= 106) {
-        if (i >= 114 && i < 119) {  // Server Control Mode Interlocks
+      if (i >= 107) {
+        if (i >= 115 && i < 120) {  // Server Control Mode Interlocks
           Config["avty"]["t"] = BASETOPIC + String(MQTT_TOPIC[8]);
-          Config["avty"]["val_tpl"] = String(MQTT_SENSOR_VALUE_TEMPLATE[111]);
+          Config["avty"]["val_tpl"] = String(MQTT_SENSOR_VALUE_TEMPLATE[112]);
           Config["avty"]["pl_avail"] = ITEM_ON;
           Config["avty"]["pl_not_avail"] = ITEM_OFF;
-        } else if (i >= 108 && i < 110) {  // Flow Op Mode Interlocks on Climate & Number
-          Config["avty"]["t"] = BASETOPIC + String(MQTT_TOPIC[i - 103]);
+        } else if (i >= 109 && i < 111) {  // Flow Op Mode Interlocks on Climate & Number
+          Config["avty"]["t"] = BASETOPIC + String(MQTT_TOPIC[i - 104]);
           Config["avty"]["val_tpl"] = String(MQTT_NUMBER_AVAIL_TEMPLATE[0]);
-        } else if (i == 121) {  // Interlock MELCloud Read Only with Adapter Status Not Disconnected
+        } else if (i == 122) {  // Interlock MELCloud Read Only with Adapter Status Not Disconnected
           Config["avty"]["t"] = BASETOPIC + String(MQTT_TOPIC[1]);
           Config["avty"]["val_tpl"] = String(MQTT_NUMBER_AVAIL_TEMPLATE[2]);
-        } else if (i == 124) {  // Interlock Zone2 Mode with Complex 2 Zone only
+        } else if (i == 125) {  // Interlock Zone2 Mode with Complex 2 Zone only
           Config["avty"]["t"] = BASETOPIC + String(MQTT_TOPIC[9]);
           Config["avty"]["val_tpl"] = String(MQTT_NUMBER_AVAIL_TEMPLATE[1]);
+        } else if (i == 130) {  // Interlock Compressor Capacity Limit with FTC6 or higher, and the LWT
+          Config["avty"][0]["t"] = BASETOPIC + String(MQTT_TOPIC[0]);
+          Config["avty"][1]["t"] = BASETOPIC + String(MQTT_TOPIC[1]);
+          Config["avty"][1]["val_tpl"] = String(MQTT_NUMBER_AVAIL_TEMPLATE[3]);
+          Config["avty_mode"] = "all";
         } else {  // Everything else LWT
           Config["avty"]["t"] = BASETOPIC + String(MQTT_TOPIC[0]);
         }
@@ -1229,6 +1267,7 @@ void readSettingsFromConfig() {
     MQTTClient1.subscribe(MQTTCommandSystemService.c_str());
     MQTTClient1.subscribe(MQTTCommandSystemCompCurve.c_str());
     MQTTClient1.subscribe(MQTTCommandSystemActvCtrl.c_str());
+    MQTTClient1.subscribe(MQTTCommandSystemCompCapLimit.c_str());
     MQTTClient1.subscribe(MQTTCommandSystemWebPass.c_str());
     MQTTClient1.subscribe(MQTTCommandAC.c_str());
 
@@ -1395,6 +1434,7 @@ void readSettingsFromConfig() {
     MQTT_2_COMMAND_SYSTEM_SERVICE = MQTT_2_COMMAND_SYSTEM + "/Svc";
     MQTT_2_COMMAND_SYSTEM_COMPCURVE = MQTT_2_COMMAND_SYSTEM + "/CompCurve";
     MQTT_2_COMMAND_SYSTEM_ACTV_CTRL = MQTT_2_COMMAND_SYSTEM + "/ActiveControl";
+    MQTT_2_COMMAND_SYSTEM_COMPCAPLIMIT = MQTT_2_COMMAND_SYSTEM + "/CompCapLimit";
     MQTT_2_COMMAND_SYSTEM_WEBPASS = MQTT_2_COMMAND_SYSTEM + "/WebPassword";
 
     MQTTCommand2Zone1FlowSetpoint = MQTT_2_COMMAND_ZONE1_FLOW_SETPOINT;
@@ -1423,6 +1463,7 @@ void readSettingsFromConfig() {
     MQTTCommand2SystemService = MQTT_2_COMMAND_SYSTEM_SERVICE;
     MQTTCommand2SystemCompCurve = MQTT_2_COMMAND_SYSTEM_COMPCURVE;
     MQTTCommand2SystemActvCtrl = MQTT_2_COMMAND_SYSTEM_ACTV_CTRL;
+    MQTTCommand2SystemCompCapLimit = MQTT_2_COMMAND_SYSTEM_COMPCAPLIMIT;
     MQTTCommand2SystemWebPass = MQTT_2_COMMAND_SYSTEM_WEBPASS;
     MQTTCommand2AC = MQTT_2_COMMAND_AC;
   }
@@ -1469,6 +1510,7 @@ void readSettingsFromConfig() {
     MQTTClient2.subscribe(MQTTCommand2SystemService.c_str());
     MQTTClient2.subscribe(MQTTCommand2SystemCompCurve.c_str());
     MQTTClient2.subscribe(MQTTCommand2SystemActvCtrl.c_str());
+    MQTTClient2.subscribe(MQTTCommand2SystemCompCapLimit.c_str());
     MQTTClient2.subscribe(MQTTCommand2SystemWebPass.c_str());
     MQTTClient2.subscribe(MQTTCommand2AC.c_str());
     delay(10);
