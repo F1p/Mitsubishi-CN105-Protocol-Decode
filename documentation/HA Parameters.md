@@ -12,6 +12,7 @@
 |  Server Control Mode | On/Off  | Server Control Mode is required to control the Prohibits over this protocol, entering Server Control Mode will ignore any schedules for prohibits in the FTC. A globe symbol appears on your Main controller |
 |  Prohibit DHW, Prohibit Zone 1 Heating, Prohibit Zone 1 Cooling, Prohibit Zone 2 Heating, Prohibit Zone 2 Cooling | On/Off | Stops the FTC running that function while on. These can only be changed while Server Control Mode is on. The Short Cycle Protection lockout uses the zone prohibits |
 |  System Power | On/Standby | Puts the FTC into or out of standby |
+|  Heat/Cool Compressor Limit | 0-100% in 10% steps | Limits the outdoor unit's compressor to a percentage of its full capacity: 100% is no limit and 0% stops the compressor. Only available on an FTC6 or higher while the System Operation Mode is Heating or Cooling, otherwise the entity shows as unavailable. See [Compressor Capacity Limit](#compressor-capacity-limit) |
 |  Holiday Mode | On/Off | Switches the FTC's Holiday Mode on or off |
 |  DHW Mode | Normal/Eco | The FTC's hot water operating mode |
 |  Thermostats (DHW, Zone 1, Zone 2) | Temperature | The target temperature for hot water (0-60C, 70C on R290 units, 0.5C steps) and for each zone's room temperature (10-30C, 0.5C steps) |
@@ -236,6 +237,53 @@ The full set of values is published on the topic `<base topic>/Status/ActiveCont
 | FloorRunEnded | 1 once the room-satisfied stop has ended the current floor run |
 
 The compressor history and the lockout timer are only held in memory, so they start again after the bridge restarts. The learned floor table is kept.
+
+# Compressor Capacity Limit
+The FTC can limit the outdoor unit's compressor to a percentage of its full capacity. A lower limit reduces the heat pump's power draw and noise, but also the heat (or cooling) it can deliver. 100% is no limit and 0% stops the compressor. Available from firmware v7.1.5, Air to Water only, and needs an **FTC6 or higher** (FTC6, FTC7, FTC8).
+
+In the MQTT examples below, `<base topic>` is the Primary MQTT Base Topic from the bridge's setup page, for example `Ecodan/ASHP` or `ASHP`. If you use a second MQTT server, use its Secondary MQTT Base Topic.
+
+## How the FTC applies it
+The FTC holds the limit in its RAM, and only applies it while its System Operation Mode is **Heating** or **Cooling**:
+
+| FTC is | Limit the FTC applies and reports |
+|-------|------------------|
+| Heating or Cooling | The limit you set |
+| Off (idle) | 100%. The limit you set is still held, and applies when the compressor next runs Heating or Cooling |
+| Heating hot water | The FTC's own limit overrides yours, for example 70% for Eco hot water |
+
+Neither the FTC nor the bridge saves the limit. It is lost if the FTC loses power, but restarting the bridge does not change it.
+
+## Setting the limit
+The limit stays in place until you change it, so an automation that sets a limit for a period should send `100` at the end of it.
+
+In Home Assistant, type the value into the **Heat/Cool Compressor Limit** entity. It is an entry box rather than a slider, so a stray drag cannot stop the compressor. The entity is only available while the System Operation Mode is Heating or Cooling (and the bridge is online), because at other times the FTC reports 100% or its own hot water limit rather than yours. To change the limit at other times, for example to set it ahead of time or remove it during hot water, use MQTT.
+
+Over MQTT, send the value as a number to `<base topic>/Command/System/CompCapLimit`. This works in any mode. On an FTC older than FTC6 the value is ignored, and `Compressor Capacity Limit rejected` is shown in the bridge's debug log.
+
+| Value sent | Limit applied |
+|-------|------------------|
+| 100 or more | 100%, no limit |
+| 10 to 99 | Rounded down to a 10% step, for example 55 gives 50% |
+| More than 0 and less than 10 | 10%, only an exact 0 stops the compressor |
+| 0 | 0%, the compressor stops |
+| Empty, text or a negative number | Ignored |
+
+**0% stops the compressor**, so there is no space heating or cooling until the limit is raised again. Send `100` to remove the limit.
+
+From a Home Assistant automation or script:
+
+```yaml
+action: mqtt.publish
+data:
+  topic: "<base topic>/Command/System/CompCapLimit"   # replace <base topic> with your own
+  payload: "50"
+```
+
+## Reading the limit
+`CompressorLimit` (in %, 100 = no limit) on the topic `<base topic>/Status/System` is the limit the FTC is applying right now, as in the table above. So it reads 100% while the FTC is idle, even when a lower limit is held. The Home Assistant entity shows the same value while it is available. After a change the new value shows straight away, then the value read back from the FTC at the next full read.
+
+On the CN105 protocol the limit is byte 13 of the 0x34 set command, see [Protocol](Protocol.md).
 
 # Service Codes
 These depend on your outdoor unit and can be located within the [Service Manuals specific to your unit](https://www.manualslib.com/manual/795612/Mitsubishi-Electric-Par-21maa.html?page=51)
