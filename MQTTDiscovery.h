@@ -1,9 +1,9 @@
 //-- MQTT Home Assistant Auto Discovery --//
 
-const int discovery_topics PROGMEM = 129;
+const int discovery_topics PROGMEM = 133;
 
 // Build the sensor JSON structure
-const char MQTT_DISCOVERY_OBJ_ID[][3] PROGMEM = { "aa", "ab", "ac", "ad", "ae", "af", "ag", "ai", "aj", "ak", "al", "am", "an", "ao", "ap", "aq", "ar", "as", "au", "av", "aw", "ax", "ay", "az", "ba", "bb", "bc", "bd", "be", "bf", "bg", "bh", "bi", "bj", "bk", "bl", "bm", "bn", "bo", "bp", "bq", "br", "bs", "bt", "bu", "bv", "bw", "bx", "by", "bz", "ca", "cb", "cc", "cd", "cu", "cv", "cw", "cx", "cz", "da", "db", "dc", "de", "df", "dg", "dh", "di", "dj", "dk", "dl", "dm", "dn", "do", "dp", "dq", "ds", "dt", "dx", "dz", "ea", "eb", "ec", "ed", "ee", "ef", "eg", "eh", "ei", "ej", "ek", "el", "em", "en", "eo", "ep", "eq", "er", "et", "eu", "ev", "ew", "ex", "ey", "ez", "fa", "ce", "cf", "cg", "dw", "du", "ch", "ci", "cj", "ck", "cl", "cm", "cn", "co", "cp", "dr", "es", "cs", "fa", "ct", "dv", "dx", "dy", "es", "fb" };
+const char MQTT_DISCOVERY_OBJ_ID[][3] PROGMEM = { "aa", "ab", "ac", "ad", "ae", "af", "ag", "ai", "aj", "ak", "al", "am", "an", "ao", "ap", "aq", "ar", "as", "au", "av", "aw", "ax", "ay", "az", "ba", "bb", "bc", "bd", "be", "bf", "bg", "bh", "bi", "bj", "bk", "bl", "bm", "bn", "bo", "bp", "bq", "br", "bs", "bt", "bu", "bv", "bw", "bx", "by", "bz", "ca", "cb", "cc", "cd", "cu", "cv", "cw", "cx", "cz", "da", "db", "dc", "de", "df", "dg", "dh", "di", "dj", "dk", "dl", "dm", "dn", "do", "dp", "dq", "ds", "dt", "dx", "dz", "ea", "eb", "ec", "ed", "ee", "ef", "eg", "eh", "ei", "ej", "ek", "el", "em", "en", "eo", "ep", "eq", "er", "et", "eu", "ev", "ew", "ex", "ey", "ez", "fa", "fc", "ce", "cf", "cg", "dw", "du", "ch", "ci", "cj", "ck", "cl", "cm", "cn", "co", "cp", "dr", "es", "cs", "fa", "ct", "dv", "dx", "dy", "es", "fb", "fd", "fe", "ff" };
 
 const char MQTT_SENSOR_UNIQUE_ID[][32] PROGMEM = {
   "ashp_bridge_lwt_",
@@ -111,6 +111,7 @@ const char MQTT_SENSOR_UNIQUE_ID[][32] PROGMEM = {
   "gshp_brine_out_",
   "ashp_est_cop_today",
   "ashp_booster2pl_active_",
+  "ashp_LEVC_",
 
   "ashp_dhw_climate_",  //65
   "ashp_Zone1_climate_",
@@ -137,7 +138,10 @@ const char MQTT_SENSOR_UNIQUE_ID[][32] PROGMEM = {
   "ashp_unit_size_",
   "ashp_glycol_",
   "ashp_bridge_fmwre_upd_",
-  "ashp_web_password_"
+  "ashp_web_password_",
+  "ashp_comp_cap_limit_",
+  "ashp_pri_pump_pwr_",
+  "ashp_pri_pump_status_"
 };
 
 
@@ -274,6 +278,7 @@ const char MQTT_MDI_ICONS[][30] PROGMEM = {
   "mdi:heating-coil",
   "mdi:poll",
   "mdi:thermometer-plus",
+  "mdi:valve",
 
   "mdi:thermostat",
   "mdi:thermostat",  //80
@@ -358,7 +363,7 @@ const char MQTT_SENSOR_NAME[][65] PROGMEM = {
   "Fehlercode",                                // Error Code
   "Störungscode",                              // Fault Code
   "Spreizung Vor-/Rücklauf (DeltaT)",          // Flow Return DeltaT
-  "Berechnete Heiz-Abgabeleistung",            // Computed Heat Output Power //55
+  "Berechnete Wärme-Abgabeleistung",           // Computed Heat Output Power //55
   "Berechnete Kühl-Abgabeleistung",            // Computed Cool Output Power
   "Heizbetrieb läuft",                         // Heating Running
   "Kühlbetrieb läuft",                         // Cooling Running
@@ -408,6 +413,7 @@ const char MQTT_SENSOR_NAME[][65] PROGMEM = {
   "Sole-Auslasstemperatur",                    // Brine Outlet Temperature
   "Gesamt-CoP heute",                          // Total CoP Today
   "Zusatzheizung 2 Stufe 2",
+  "Ventil LEV C",  // Valve LEV C
 
   "Warmwasserthermostat",      // DHW Thermostat
   "Zone 1 Thermostat",         // Zone 1 Thermostat //80
@@ -416,7 +422,7 @@ const char MQTT_SENSOR_NAME[][65] PROGMEM = {
   "Zone 2 Vorlaufthermostat",  // Zone 2 Flow Thermostat
 
   "Schneller WW-Boost",      // Fast DHW Boost
-  "Systemleistung",          // System Power //85
+  "System Ein/Aus",          // System Power //85
   "Urlaubsmodus",            // Holiday Mode
   "Server-Steuerungsmodus",  // Server Control Mode
   "Warmwasser sperren",      // Prohibit DHW
@@ -434,7 +440,10 @@ const char MQTT_SENSOR_NAME[][65] PROGMEM = {
   "Leistung Außengerät (kW)",      // Outdoor Unit Size (kW)
   "Glykolkonzentration",           // Glycol Strength
   "Firmware-Update",               // Firmware Update
-  "Webinterface-Passwort"          // Web Interface Password
+  "Webinterface-Passwort",          // Web Interface Password
+  "Kompressor-Leistungsbegrenzung Heizen/Kühlen",  // Heat/Cool Compressor Limit
+  "Wasserpumpe 1 Leistung",          // Water Pump 1 Power
+  "Wasserpumpe 1 Status"             // Water Pump 1 Status
 };
 
 const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
@@ -452,7 +461,7 @@ const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
   "Fehlercode",
   "Störungscode",
   "Eingangsleistung",
-  "Gesamtleistung",
+  "Gesamtenergieverbrauch",
   "Ist-Lüfterdrehzahl",
   "Automatikmodus",
   "Fernbedienung Sperre",
@@ -464,8 +473,8 @@ const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
   "Standby",
 
   "Raumthermostat",
-  "Systemleistung",
-  "Firmware-Update"
+  "System Ein/Aus",
+  "Firmware-Update",
   "Externe Temperatur",
   "Externen Sensor nutzen",
   "Webinterface-Passwort"
@@ -530,7 +539,7 @@ const char MQTT_SENSOR_NAME[][65] PROGMEM = {
   "Virhekoodi",                              // Error Code
   "Vikakoodi",                               // Fault Code
   "Meno- ja paluun erotus (DeltaT)",         // Flow Return DeltaT
-  "Laskettu lämmityksen antoteho",           // Computed Heat Output Power //55
+  "Laskettu lämpöteho",                      // Computed Heat Output Power //55
   "Laskettu jäähdytyksen antoteho",          // Computed Cool Output Power
   "Lämmitys käynnissä",                      // Heating Running
   "Jäähdytys käynnissä",                     // Cooling Running
@@ -580,6 +589,7 @@ const char MQTT_SENSOR_NAME[][65] PROGMEM = {
   "Keruupiirin lähtölämpötila",              // Brine Outlet Temperature
   "Kokonais-CoP tänään",                     // Total CoP Today
   "Lisälämmitin 2 Porras 2",
+  "Venttiili LEV C",  // Valve LEV C
 
   "LKV-termostaatti",                  // DHW Thermostat
   "Vyöhykkeen 1 termostaatti",         // Zone 1 Thermostat //80
@@ -606,7 +616,10 @@ const char MQTT_SENSOR_NAME[][65] PROGMEM = {
   "Ulkoyksikön koko (kW)",              // Outdoor Unit Size (kW)
   "Glykolipitoisuus",                   // Glycol Strength
   "Laiteohjelmiston päivitys",          // Firmware Update
-  "Verkkokäyttöliittymän salasana"      // Web Interface Password
+  "Verkkokäyttöliittymän salasana",     // Web Interface Password
+  "Kompressorin tehoraja lämmitys/jäähdytys",              // Heat/Cool Compressor Limit
+  "Vesipumpun 1 teho",                  // Water Pump 1 Power
+  "Vesipumpun 1 tila"                   // Water Pump 1 Status
 };
 
 const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
@@ -622,7 +635,7 @@ const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
   "Jäljellä olevat minuutit (Pois)",
   "Huonelämpötila",
   "Virhekoodi",
-  "Vikaloodi",
+  "Vikakoodi",
   "Ottoteho",
   "Kokonaiskulutus",
   "Tuulettimen todellinen nopeus",
@@ -636,7 +649,7 @@ const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
   "Valmiustila",
 
   "Huonetermostaatti",
-  "Järjestelmän teho",
+  "Järjestelmän virta",
   "Laiteohjelmiston päivitys",
   "Ulkoinen lämpötila",
   "Käytä etäanturia",
@@ -701,7 +714,7 @@ const char MQTT_SENSOR_NAME[][65] PROGMEM = {
   "Felkod (Error)",                          // Error Code
   "Felkod (Fault)",                          // Fault Code
   "Differens fram-/returledning (DeltaT)",   // Flow Return DeltaT
-  "Beräknad avgiven värmeeffekt",            // Computed Heat Output Power //55
+  "Beräknad avgiven termisk effekt",         // Computed Heat Output Power //55
   "Beräknad avgiven kyleffekt",              // Computed Cool Output Power
   "Värme pågår",                             // Heating Running
   "Kyla pågår",                              // Cooling Running
@@ -751,6 +764,7 @@ const char MQTT_SENSOR_NAME[][65] PROGMEM = {
   "Brine-utloppstemperatur",                 // Brine Outlet Temperature
   "Total-COP idag",                          // Total CoP Today
   "Tillsatsvärmare 2 Steg 2",
+  "Ventil LEV C",  // Valve LEV C
 
   "VV-termostat",           // DHW Thermostat
   "Zon 1 termostat",        // Zone 1 Thermostat //80
@@ -759,7 +773,7 @@ const char MQTT_SENSOR_NAME[][65] PROGMEM = {
   "Zon 2 flödestermostat",  // Zone 2 Flow Thermostat
 
   "Snabb VV-boost",         // Fast DHW Boost
-  "Systemström",            // System Power //85
+  "System På/Av",            // System Power //85
   "Semesterläge",           // Holiday Mode
   "Serverstyrläge",         // Server Control Mode
   "Spärra VV",              // Prohibit DHW
@@ -777,7 +791,10 @@ const char MQTT_SENSOR_NAME[][65] PROGMEM = {
   "Utomhusenhet storlek (kW)",     // Outdoor Unit Size (kW)
   "Glykolhalt",                    // Glycol Strength
   "Firmware-uppdatering",          // Firmware Update
-  "Lösenord för webbgränssnittet"  // Web Interface Password
+  "Lösenord för webbgränssnittet",  // Web Interface Password
+  "Kompressorns kapacitetsgräns värme/kyla",   // Heat/Cool Compressor Limit
+  "Vattenpump 1 effekt",            // Water Pump 1 Power
+  "Vattenpump 1 status"             // Water Pump 1 Status
 };
 
 const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
@@ -807,7 +824,7 @@ const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
   "Standbyläge",
 
   "Rumstermostat",
-  "Systemeffekt",
+  "System På/Av",
   "Firmware-uppdatering",
   "Extern rumstemperatur",
   "Använd extern givare",
@@ -922,6 +939,7 @@ const char MQTT_SENSOR_NAME[][45] PROGMEM = {
   "Temp. Uscita Salamoia",
   "CoP Totale Oggi",
   "Riscaldatore Integrativo 2 Stadio 2",
+  "Valvola LEV C",
 
   "Termostato ACS",
   "Termostato Zona 1",  //80
@@ -948,7 +966,10 @@ const char MQTT_SENSOR_NAME[][45] PROGMEM = {
   "Taglia Unità Esterna (kW)",
   "Percentuale Glicole",
   "Aggiornamento Firmware",
-  "Password interfaccia web"  // Web Interface Password
+  "Password interfaccia web",    // Web Interface Password
+  "Limite Cap. Compressore Riscald/Raffredd",  // Heat/Cool Compressor Limit
+  "Potenza Pompa Acqua 1",        // Water Pump 1 Power
+  "Stato Pompa Acqua 1"           // Water Pump 1 Status
 };
 
 const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
@@ -978,7 +999,7 @@ const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
   "Standby",
 
   "Termostato Ambiente",
-  "Potenza di Sistema",
+  "Alimentazione Sistema",
   "Aggiornamento Firmware",
   "Temperatura remota",
   "Usa sensore remoto",
@@ -1093,6 +1114,7 @@ const char MQTT_SENSOR_NAME[][45] PROGMEM = {
   "Temp. Salida Salmuera",
   "COP Total Hoy",
   "Calentador de Apoyo 2 Etapa 2",
+  "Válvula LEV C",
 
   "Termostato ACS",
   "Termostato Zona 1",  //80
@@ -1119,7 +1141,10 @@ const char MQTT_SENSOR_NAME[][45] PROGMEM = {
   "Potencia Unidad Ext. (kW)",
   "Concentración Glicol",
   "Actualización de Firmware",
-  "Contraseña de la interfaz web"  // Web Interface Password
+  "Contraseña de la interfaz web",  // Web Interface Password
+  "Límite Capacidad Compresor Frío/Calor",     // Heat/Cool Compressor Limit
+  "Potencia Bomba Agua 1",          // Water Pump 1 Power
+  "Estado Bomba Agua 1"             // Water Pump 1 Status
 };
 
 const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
@@ -1134,7 +1159,7 @@ const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
   "Minutos Apagado Prog.",
   "Minutos Apagado Rest.",
   "Temperatura Ambiente",
-  "Código de Errore",
+  "Código de Error",
   "Código de Fallo",
   "Potencia de Entrada",
   "Energía Total",
@@ -1149,7 +1174,7 @@ const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
   "Standby",
 
   "Termostato Ambiente",
-  "Potencia del Sistema",
+  "Encendido del Sistema",
   "Actualización de Firmware",
   "Temperatura remota",
   "Usar sensor remoto",
@@ -1265,6 +1290,7 @@ const char MQTT_SENSOR_NAME[][45] PROGMEM = {
   "Brine Outlet Temperature",
   "Cumulative CoP Today",
   "Booster Heater 2 Stage 2",
+  "Valve LEV C",
 
   "DHW Thermostat",
   "Zone 1 Thermostat",  //80
@@ -1291,7 +1317,10 @@ const char MQTT_SENSOR_NAME[][45] PROGMEM = {
   "Outdoor Unit Size (kW)",
   "Glycol Strength",
   "Firmware Update",
-  "Web Interface Password"  // Web Interface Password
+  "Web Interface Password",    // Web Interface Password
+  "Heat/Cool Compressor Limit",  // Heat/Cool Compressor Limit
+  "Water Pump 1 Power",         // Water Pump 1 Power
+  "Water Pump 1 Status"         // Water Pump 1 Status
 };
 
 
@@ -1304,7 +1333,7 @@ const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
   "Timer Mode",
   "On Minutes Set",
   "On Minutes Remaining",
-  "Off MinutesSet",
+  "Off Minutes Set",
   "Off Minutes Remaining",
   "Room Temperature",
   "Error Code",
@@ -1439,6 +1468,7 @@ const char MQTT_SENSOR_NAME[][60] PROGMEM = {
   "Temperatura wylotu solanki",
   "Calkowity COP dzisiaj",
   "Grzalka wspomagajaca 2 Stopien 2",
+  "Zawor LEV C",
 
   "Termostat CWU",
   "Termostat Strefa 1",  //80
@@ -1465,7 +1495,10 @@ const char MQTT_SENSOR_NAME[][60] PROGMEM = {
   "Moc jednostki zewnetrznej (kW)",
   "Stezenie glikolu",
   "Aktualizacja oprogramowania",
-  "Haslo interfejsu WWW"  // Web Interface Password
+  "Haslo interfejsu WWW",       // Web Interface Password
+  "Limit wydajnosci sprezarki grzanie/chlodzenie",  // Heat/Cool Compressor Limit
+  "Moc pompy wody 1",            // Water Pump 1 Power
+  "Stan pompy wody 1"            // Water Pump 1 Status
 };
 
 
@@ -1612,6 +1645,7 @@ const char MQTT_SENSOR_NAME[][45] PROGMEM = {
   "Température sortie eau glycolée",
   "COP total aujourd'hui",
   "Réchauffeur de boucle 2 Étage 2",
+  "Vanne LEV C",
 
   "Thermostat ECS",
   "Thermostat Zone 1",  //80
@@ -1638,7 +1672,10 @@ const char MQTT_SENSOR_NAME[][45] PROGMEM = {
   "Puissance unité ext (kW)",
   "Taux de glycol",
   "Mise à jour du firmware",
-  "Mot de passe de l'interface web"  // Web Interface Password
+  "Mot de passe de l'interface web",  // Web Interface Password
+  "Limite de capacité compresseur chaud/froid",   // Heat/Cool Compressor Limit
+  "Puissance pompe à eau 1",          // Water Pump 1 Power
+  "État pompe à eau 1"                // Water Pump 1 Status
 };
 
 const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
@@ -1668,7 +1705,7 @@ const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
   "Standby",
 
   "Thermostat Ambiant",
-  "Puissance Système",
+  "Alimentation Système",
   "Mise à Jour Firmware",
   "Température capteur distant",
   "Utiliser le capteur distant",
@@ -1770,7 +1807,7 @@ const char MQTT_SENSOR_NAME[][45] PROGMEM = {
   "Klep LEV B",
   "Waterinlaattemperatuur TH32",
   "Berekend SWW Vermogen",
-  "Berekend Opgenomen SWW Vermgen",
+  "Berekend Opgenomen SWW Vermogen",
   "Berekend Verwarming Vermogen",
   "Berekend Opgen Verw Vermogen",
   "Berekend Opgen Koel Vermogen",
@@ -1784,6 +1821,7 @@ const char MQTT_SENSOR_NAME[][45] PROGMEM = {
   "Brine Uitlaattemperatuur",
   "Totaal CoP Vandaag",
   "Bijverwarming 2 Trap 2",
+  "Klep LEV C",
 
   "SWW Thermostaat",
   "Zone 1 Thermostaat",  //80
@@ -1810,7 +1848,10 @@ const char MQTT_SENSOR_NAME[][45] PROGMEM = {
   "Buitenunit Vermogen (kW)",
   "Glycol Concentratie",
   "Firmware Update",
-  "Wachtwoord webinterface"  // Web Interface Password
+  "Wachtwoord webinterface",    // Web Interface Password
+  "Compressor Vermogenslimiet Verw/Koel",  // Heat/Cool Compressor Limit
+  "Waterpomp 1 Vermogen",        // Water Pump 1 Power
+  "Waterpomp 1 Status"           // Water Pump 1 Status
 };
 
 const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
@@ -1840,7 +1881,7 @@ const char MQTT_AC_SENSOR_NAME[][45] PROGMEM = {
   "Standby",
 
   "Ruimtethermostaat",
-  "Systeemvermogen",
+  "Systeem Ingeschakeld",
   "Firmware-update",
   "Externe temperatuur",
   "Externe sensor gebruiken",
@@ -1887,7 +1928,8 @@ const char MQTT_TOPIC[][34] PROGMEM = {
   "/Command/System/Glycol",             //32
   "/Command/System/Svc",                //33
   "/Status/WiFiStatus/Update",          //34
-  "/Command/System/WebPassword"         //35
+  "/Command/System/WebPassword",        //35
+  "/Command/System/CompCapLimit"        //36
 };
 
 
@@ -2011,7 +2053,8 @@ int MQTT_TOPIC_POS[] PROGMEM = {
   3,
   3,
   7,
-  3
+  3,
+  9   // LEV C
 };
 
 int MQTT_UNITS_POS[] PROGMEM = {
@@ -2119,7 +2162,8 @@ int MQTT_UNITS_POS[] PROGMEM = {
   2,
   2,
   8,
-  0
+  0,
+  11  // LEV C
 };
 
 
@@ -2232,7 +2276,9 @@ const char MQTT_SENSOR_UNITS[][7] PROGMEM = {
 const char MQTT_NUMBER_AVAIL_TEMPLATE[][98] PROGMEM = {
   "{{'online' if value_json.HeatingControlMode in ['Flow','Cool Flow'] else 'offline'}}",
   "{{'online' if value_json.Has2Zone is true and value_json.HasSimple2Zone is false else 'offline'}}",
-  "{{'online' if value_json.MELCloud_Status in ['Online','Offline'] else 'offline'}}"
+  "{{'online' if value_json.MELCloud_Status in ['Online','Offline'] else 'offline'}}",
+  "{{'online' if value_json.FTCVersion in ['FTC6','FTCx','FTC7','FTCy','FTC8'] else 'offline'}}",  // FTC6 or higher (FTCVersion > 2)
+  "{{'online' if value_json.HeatingActive==1 or value_json.CoolingActive==1 else 'offline'}}"      // System Operation Mode is Heating (2) or Cooling (3), not overridden by defrost
 };
 
 const char MQTT_SENSOR_VALUE_TEMPLATE[][154] PROGMEM = {
@@ -2341,6 +2387,7 @@ const char MQTT_SENSOR_VALUE_TEMPLATE[][154] PROGMEM = {
   "{{ value_json.BrineOutletTemp }}",
   "{{ value_json.OB_TOTAL_CoP_TDay }}",
   "{{ value_json.Booster2Plus }}",
+  "{{ value_json.LEVC }}",
   "{{ value_json }}",
   "{{ value_json.Setpoint }}",  //80
   "{{ value_json.FSP }}",
@@ -2358,6 +2405,14 @@ const char MQTT_SENSOR_VALUE_TEMPLATE[][154] PROGMEM = {
   "{{ value_json.MELCloud_Write_Blocking }}",
   "{{ value_json.HeatingControlMode }}",
   "{{ value_json.latest_version }}"
+};
+
+
+// Water Pump 1 PWM feedback (PumpPwr): a value in Watts, or a status code
+//   74-76 = Warning, 84-86 = Electrical Error, 89-91 = Blockage, 255 = Stopped
+const char MQTT_PUMP_VALUE_TEMPLATE[][210] PROGMEM = {
+  "{%set p=value_json.PumpPwr|default(-1)|int(-1)%}{{0 if p==255 else p if 0<=p<74 else None}}",  // Power: 0W when stopped, unknown in Home Assistant while a fault code is reported
+  "{%set p=value_json.PumpPwr|default(-1)|int(-1)%}{{'Stopped' if p==255 else 'Warning' if 74<=p<=76 else 'Electrical Error' if 84<=p<=86 else 'Blockage' if 89<=p<=91 else 'Normal' if 0<=p<74 else 'Unknown'}}"
 };
 
 

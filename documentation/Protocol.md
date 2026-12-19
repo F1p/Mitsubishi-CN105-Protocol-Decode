@@ -54,7 +54,7 @@ Active commands so far identified.
 | Command | Brief Description |
 | ------- | ----------- |
 | 0x32 | Update Settings |
-| 0x34 | Hot Water, Holiday and Prohibits |
+| 0x34 | Hot Water, Holiday, Prohibits and Compressor Capacity Limit |
 | 0x35 | Thermostat Setpoints |
 ### 0x32 - Set Options
 |   0   |   1   |   2   | 3 | 4 |  5  |  6  |  7  |   8   |   9   |  10  |  11  |  12  |  13  | 14 | 15 | 16 |
@@ -97,10 +97,10 @@ Active commands so far identified.
   * 0x20 : Running Mode Prohibit
   * 0x40 : System On/Off Prohibit
 
-### 0x34 - Hot Water and Holiday Mode
+### 0x34 - Hot Water, Holiday Mode, Prohibits and Compressor Capacity Limit
 |   0   |  1  |  2  | 3 |   4  |  5   |   6  |  7  |   8   |   9   |  10  |  11  |  12  |  13  | 14 | 15 | 16 |
 |-------|-----|-----|---|------|------|------|-----|-------|-------|------|------|------|------|----|----|----|
-| 0x34  |Flags|Flags|DHW|  HOL | IDHW | Z1HI | Z1CI| Z2HI  | CZ2I  | SCM  | MEL | Unk2 | Unk3 |Unk4|Unk5|CHK |  
+| 0x34  |Flags|Flags|DHW|  HOL | IDHW | Z1HI | Z1CI| Z2HI  | CZ2I  | SCM  | MEL | Unk2 | CCL  |Unk4|Unk5|CHK |  
 
 * Flags (2 Bytes) : Flags to Indicate which fields are active
   * 0x01 0x00 : Hot Water Force (Boost)
@@ -113,7 +113,7 @@ Active commands so far identified.
   * 0x80 0x00 : Server Control Mode
   * 0x00 0x01 : Unused 1 (Byte 11)
   * 0x00 0x02 : Unused 2 (Byte 12)
-  * 0x00 0x04 : Unused 3 (Byte 13)
+  * 0x00 0x04 : Compressor Capacity Limit (Byte 13)
   * 0x00 0x08 : Unused 4 (Byte 14)
   * 0x00 0x10 : Unused 5 (Byte 15)
 * DHW : On (1) / Off (0)
@@ -122,7 +122,10 @@ Active commands so far identified.
 * IDHW : Inhibit DHW On (1) / Off (0)
 * MEL : MELCloud Online/Offline Status (Sets 0x28 Byte 11)
 * Unk2 : Unused (Sets 0x28 Byte 12 - suspected)
-* Unk3 : Unused (Sets 0x28 Byte 13 - suspected)
+* CCL : Compressor Capacity Limit, read back in 0x05 Byte 5. FTC6 or higher only. Held in FTC RAM (not saved) and only applied while the System Operation Mode (0x26 Byte 4) is Heating (2) or Cooling (3). The bridge sends it on its own: Flags 0x00 0x04, Byte 13 set, all other bytes 0
+  * 0 : No limit (100%)
+  * 1 - 9 : 10% - 90%
+  * 10 : 0% (compressor stopped)
 * Unk4 : Unused (Sets 0x28 Byte 14 - suspected)
 * Unk5 : Unused (Sets 0x28 Byte 15 - suspected)
 ### 0x35 - Set Thermostat Setpoints 
@@ -267,8 +270,11 @@ Responses so far identified.
 ### 0x05 - Various Flags
 |   0  | 1 | 2 | 3 | 4 |  5 |  6  |  7  | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 |
 |------|---|---|---|---|----|-----|-----|---|---|----|----|----|----|----|----|----|
-| 0x05 |   |   |   |   |PCL | HS  | HW  |   |   |    |    |    |    |    |    |    |  
-* PCL : Primary Current Limit (Suspected)
+| 0x05 |   |   |   |   |CCL | HS  | HW  |   |   |    |    |    |    |    |    |    |  
+* CCL : Compressor Capacity Limit being applied (0 = no limit, 1 - 9 = 10% - 90%, 10 = 0%)
+  * Heating or Cooling : The value set with 0x34 Byte 13
+  * Idle : 0 (no limit), the value set is still held
+  * Hot water : The FTC's own limit, for example 7 (70%) for Eco hot water
 * HS : Heat Source (Suspected) 0 = H/P, 1 = IH, 2 = BH, 3 = IH + BH, 4 = Boiler
 * HW : Hot Water Running Mode (0 = Off, 1 = Heat Pump Phase, 2 = Heater Phase (e.g. Immersion or Booster))
 ### 0x06 - 
@@ -406,8 +412,11 @@ Responses so far identified.
   * 0 : Off
   * 1 : Hot Water On
   * 2 : Heating On
+  * 3 : Cooling On
+  * 4 : Zero V
   * 5 : Frost Protect
   * 6 : Legionella
+  * 7 : Heating Eco
 * HW - Hot Water Mode
   * 0 : Normal
   * 1 : Economy
