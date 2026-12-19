@@ -203,6 +203,9 @@ const unsigned long PostDHW_Window_ms = 900000;  // Post DHW flow letdown safety
 const float PostDHW_Descent_Offset = 0.5;        // During the letdown the flow setpoint is held this far BELOW the actual flow temperature (C), and it is also the hand-back point:
                                                  // the Comp Curve takes over as soon as flow - curve <= this. The FTC stops when flow > setpoint + 2.0C and flow reads in 0.5C steps,
                                                  // so 1.0 leaves one full 0.5C step either side (logged data: ~0.7 FTC step-ups/h at +1.0C vs ~1.1/h at +0.5C)
+const float DHW_Follow_Min_Change = 0.5;         // DHW flow following rewrites the Zone 1 FSP only once the flow has moved this far from the value it last wrote (flow reads in 0.5C steps).
+                                                 // Every write pauses the FTC reads (writes + 10s), and a full read cycle is 55 x 400ms = 22s: writing every 30s left ~16s per window,
+                                                 // so the read cycle never completed during Hot Water. 1.0 halves the writes again, but the FSP can then lag the flow by up to 1.0C at the hand back
 
 // -- Floor-aware Anti-Stop Flow Following (7.1.3) -- //
 const float FOLLOW_MARGIN = 1.0;                      // Following holds FSP this far below the measured flow (fewest FTC frequency step-ups in logged data)
@@ -486,6 +489,7 @@ unsigned long PortalRetryMillis = 0;               // Last STA retry while the c
 bool buttonWasPressed = false;
 bool ledState = false;
 int FTCLoopSpeed, CPULoopSpeed;  // variable for holding loop time in ms
+int CPULoopSpeedMax = 0;         // Longest loop pass since the last StatusReport (us). CPULoopSpeed is only the pass before the report
 uint16_t SvcRequested = 0;
 int16_t SvcReply = 0;
 bool WiFiOneShot = true;
@@ -516,6 +520,7 @@ uint8_t FTCVersionLastLoop = 0;
 uint8_t ACC9LastLoop = 0;
 bool ACHeatLowRangeLastLoop = false;  // A2A Heat mode (10C setpoint minimum) at the last loop
 uint8_t FrequencyLastLoop = 0;
+uint8_t SysOpModeLastLoop = 0;  // System Operation Mode at the previous loop pass (edge detection for the end of a DHW run)
 double cumulativeEnergyToday[6] = { 0, 0, 0, 0, 0, 0 };      // Format: Heating Consumed, Cooling Consumed, DHW Consumed, Heating Delivered, Cooling Delivered, DHW Delivered
 double cumulativeEnergyYesterday[6] = { 0, 0, 0, 0, 0, 0 };  // Format: Heating Consumed, Cooling Consumed, DHW Consumed, Heating Delivered, Cooling Delivered, DHW Delivered
 
@@ -618,6 +623,11 @@ void setup() {
 
   initializeMQTTClient2();
   MQTTClient2.setCallback(MQTTonData);
+
+  // First broker connection attempts. From here on handleMQTTState / handleMQTT2State retry every 30s, and the read, write and trigger paths only
+  // check connected(): MQTTReconnect() is a blocking connect, and to a broker that is down (e.g. no Home Assistant) it stalls the loop on every call
+  MQTTReconnect();
+  MQTT2Reconnect();
 
   ApplyWebPortalAuth();  // Password from Home Assistant (config.json), otherwise the device ID, or no login if it was disabled
   wifiManager.startWebPortal();
@@ -731,8 +741,9 @@ void loop() {
       postwrpreviousMillis = millis();
     }  // Dequeue the last message that was written
     // Note: Re-publishes if SVC is successful
-    if (MQTTReconnect() || MQTT2Reconnect()) { PublishAllReports(); }  // Publish update to the MQTT Topics
-  } else if ((WriteInProgress) && (CurrentWriteAttempt > 10)) {        // After 10 attempts to write
+    // connected() only: MQTTReconnect() here ran a blocking connect after EVERY write when broker 1 was down, before broker 2 was even tried (handleMQTTState retries every 30s)
+    if (MQTTClient1.connected() || MQTTClient2.connected()) { PublishAllReports(); }  // Publish update to the MQTT Topics
+  } else if ((WriteInProgress) && (CurrentWriteAttempt > 10)) {                       // After 10 attempts to write
     if (cmd_queue_length > cmd_queue_position) {
       cmd_queue_position++;  // Skip this write + Increment the position
       CurrentWriteAttempt = 0;
@@ -740,6 +751,7 @@ void loop() {
       cmd_queue_position = 1;  // All commands written, reset
       cmd_queue_length = 0;
       CurrentWriteAttempt = 0;
+      WriteInProgress = false;  // Nothing is executing any more. Left set, it blocked every write gated on !WriteInProgress until some other write completed
       PostWriteTrigger = true;  // Allows 10s to pass, then restarts read operation
       postwrpreviousMillis = millis();
     }
@@ -758,8 +770,8 @@ void loop() {
       PostWriteTrigger = true;  // Allows 10s to pass, then restarts read operation
       postwrpreviousMillis = millis();
     }                                                                    // Dequeue the last message that was written
-    if (MQTTReconnect() || MQTT2Reconnect()) { PublishAllACReports(); }  // Publish update to the MQTT Topics
-  } else if ((ACWriteInProgress) && (ACCurrentWriteAttempt > 10)) {      // After 10 attempts to write
+    if (MQTTClient1.connected() || MQTTClient2.connected()) { PublishAllACReports(); }  // Publish update to the MQTT Topics (connected() only, as A2W above)
+  } else if ((ACWriteInProgress) && (ACCurrentWriteAttempt > 10)) {                     // After 10 attempts to write
     if (ac_cmd_queue_length > ac_cmd_queue_position) {
       ac_cmd_queue_position++;  // Skip this write + Increment the position
       ACCurrentWriteAttempt = 0;
@@ -767,6 +779,7 @@ void loop() {
       ac_cmd_queue_position = 1;  // All commands written, reset
       ac_cmd_queue_length = 0;
       ACCurrentWriteAttempt = 0;
+      ACWriteInProgress = false;  // Nothing is executing any more (as A2W above)
       PostWriteTrigger = true;  // Allows 10s to pass, then restarts read operation
       postwrpreviousMillis = millis();
     }
@@ -997,7 +1010,13 @@ void loop() {
     WriteInProgress = true;      // Wait For OK
     NormalHWBoostOperating = 0;  // Don't enter again
   }
-  if (((HeatPump.Status.LastSystemOperationMode == 1 && HeatPump.Status.SystemOperationMode != 1) || (HeatPump.Status.LastSystemOperationMode == 6 && HeatPump.Status.SystemOperationMode != 6)) && (DHWFlowFollowingActive || DHWFollowedThisRun)) {
+  // Edge triggered on the mode seen at the previous pass. LastSystemOperationMode is only updated when 0x26 is read again (once per read cycle), so testing it
+  // here stayed true on every pass until then: PostDHWTimer was re-armed and its safety cap restarted on each pass, and when the hand back conditions were already
+  // met, post_dhw_flow_follower() ran CalculateCompCurve() (JSON parse, FTC write, CompCurve publish to both brokers) on every pass for up to a whole read cycle
+  const uint8_t SysOpModeNow = HeatPump.Status.SystemOperationMode;
+  const bool DHWRunEnded = (SysOpModeLastLoop == 1 && SysOpModeNow != 1) || (SysOpModeLastLoop == 6 && SysOpModeNow != 6);
+  SysOpModeLastLoop = SysOpModeNow;
+  if (DHWRunEnded && (DHWFlowFollowingActive || DHWFollowedThisRun)) {
     PostDHWTimer = true;                  // Start timing
     postdhwfspdurationMillis = millis();  // Start the post DHW timer
     DHWFollowedThisRun = false;           // Consumed
@@ -1176,6 +1195,7 @@ void loop() {
 
   // -- CPU Loop Time End -- //
   CPULoopSpeed = micros() - looppreviousMicros;  // Loop Speed End Monitor
+  if (CPULoopSpeed > CPULoopSpeedMax) { CPULoopSpeedMax = CPULoopSpeed; }
 }
 
 
@@ -1376,7 +1396,7 @@ void TriggerStateMachines(void) {
     DEBUG_PRINTLN("A2W Disconnected");
   }
 
-  if (MQTTReconnect()) {
+  if (MQTTClient1.connected() || MQTTClient2.connected()) {  // connected() only: handleMQTTState runs in this same pass every 30s, so MQTTReconnect() here was a second blocking attempt
     StatusReport();
   }
 }
@@ -1409,8 +1429,8 @@ void HeatPumpQueryStateEngine(void) {
       DEBUG_PRINTLN(F("A2W Update Complete"));
       FTCLoopSpeed = millis() - ftcpreviousMillis;  // Loop Speed End
 
-      bool primaryMQTTok = MQTTReconnect();
-      bool secondaryMQTTok = MQTT2Reconnect();
+      bool primaryMQTTok = MQTTClient1.connected();  // connected() only, reconnects are left to handleMQTTState / handleMQTT2State (blocking connect)
+      bool secondaryMQTTok = MQTTClient2.connected();
 
       if (HeatPump.Status.FTCVersion == 0) { HeatPump.GetFTCVersion(); }
       if (!HeatPump.Status.HasAnsweredDips) {
@@ -2663,6 +2683,8 @@ void StatusReport(void) {
   doc[F("CPUTemp")] = "None";
 #endif
   doc[F("CPULoopTime")] = CPULoopSpeed;
+  doc[F("CPULoopTimeMax")] = CPULoopSpeedMax;  // Longest pass since the last StatusReport: shows blocking calls (MQTT connect attempts, delays) that one sample misses
+  CPULoopSpeedMax = 0;
   doc[F("FTCLoopTime")] = FTCLoopSpeed;
   doc[F("FTCReplyTime")] = HeatPump.Lastmsbetweenmsg();
   doc[F("FTCVersion")] = FTCString[HeatPump.Status.FTCVersion];
@@ -3118,10 +3140,23 @@ void write_thermostats() {
   if (HeatPump.Status.Has2Zone && HeatPump.Status.Zone2TemperatureSetpoint > 0 && HeatPump.Status.Zone2Temperature > 0) { HeatPump.SetZoneTempSetpoint(HeatPump.Status.Zone2TemperatureSetpoint, HeatPump.Status.HeatingControlModeZ2, ZONE2); }
 }
 
+// In Hot Water mode keep the Zone 1 FSP following the actual flow, so the hand back to heating starts inside the FTC stop band (flow > FSP + 2.0C).
+// Runs on its own 30s timer, in the same pass as TriggerStateMachines(). It used to write on every tick, changed or not: the writes + 10s read pause left
+// too little of each 30s window for the 22s read cycle, so no read cycle completed for the whole DHW run (no UpdateComplete, messages late in the cycle
+// such as 0x01 / 0x02 / 0xA1 / 0xA2 never re-read), and each write OK ran a blocking MQTT connect when broker 1 was down.
+// Now it writes only when the flow has moved DHW_Follow_Min_Change from the value it last wrote, and never on top of a queued write.
+// Compared with its own last write, not the FTC's reported FSP, so a value the FTC stores differently cannot cause a rewrite on every tick.
 void dhw_flow_follower() {
+  static float DHWFollowFSP = 0;  // FSP last written by DHW following in this run
   if (HeatPump.Status.DHWActive == 1 && HeatPump.Status.HeatingControlModeZ1 == 1 && unitSettings.shortcycleprotectionenabled && (unitSettings.z1_active || unitSettings.z2_active)) {
-    HeatPump.SetFlowSetpoint(HeatPump.Status.HeaterOutputFlowTemperature, HEATING_CONTROL_MODE_FLOW_TEMP, ZONE1);  // In Hot Water mode, keep FSP following Actual
-    write_thermostats();
+    if (!DHWFlowFollowingActive) { DHWFollowFSP = HeatPump.Status.Zone1FlowTemperatureSetpoint; }  // First tick of this run: start from the current FSP
+    float Target = HeatPump.Status.HeaterOutputFlowTemperature;
+    if (Target > 0 && cmd_queue_length == 0 && fabsf(Target - DHWFollowFSP) >= DHW_Follow_Min_Change - 0.05f) {
+      HeatPump.SetFlowSetpoint(Target, HEATING_CONTROL_MODE_FLOW_TEMP, ZONE1);
+      write_thermostats();
+      HeatPump.Status.Zone1FlowTemperatureSetpoint = Target;  // Optimistic, the FTC is slow to report it back
+      DHWFollowFSP = Target;
+    }
     DHWFlowFollowingActive = true;
     DHWFollowedThisRun = true;  // Latched: this 30s timer clears DHWFlowFollowingActive, possibly before the system operation mode change is seen
   } else {
@@ -3847,4 +3882,4 @@ void onEvent(arduino_event_id_t event) {
     default: break;
   }
 }
-#endif
+#endif
