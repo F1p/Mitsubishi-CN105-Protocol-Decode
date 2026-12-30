@@ -29,7 +29,8 @@ public:
   void SetVane(const char* Vane);
   void SetFanSpeed(const char* Speed);
   void SetMode(const char* Mode);
-  void SetTempSetpoint(float Setpoint, bool floatMode);
+  void SetTempSetpoint(float setting, bool halfDegree);
+  int LegacySetpointIndex(float setting);
   void SetRemoteTemp(float Setpoint);
   void SetSystemPowerMode(bool OnOff);
   void WriteMELCloudCMD(uint8_t cmd);

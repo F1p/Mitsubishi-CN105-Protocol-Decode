@@ -54,6 +54,7 @@
 #include <HTTPUpdate.h>
 #include <WiFiClientSecure.h>
 #include "HttpsOTAUpdate.h"
+#include <esp_wifi.h>
 
 #ifdef ARDUINO_WT32_ETH01
 #include <Arduino.h>
@@ -82,7 +83,7 @@
 
 #endif  // ESP8266 || ESP32
 
-String FirmwareVersion = "7.1.5";
+String FirmwareVersion = "7.1.6";
 String LatestFirmwareVersion;
 
 // Language for OTA Check
@@ -422,17 +423,23 @@ void HeatPumpQuerySVCEngine(void);
 void TriggerStateMachines(void);
 void HandleReconnection(void);
 void RebootBridge(void);
+bool RestartAllowed(unsigned long OverdueFor);
+void MQTTWatchdog(void);
 void SaveSCMIntent(void);
 void ExitShortCycleLockout(bool WriteToFTC);
 void SaveDHWBoostState(void);
 void RestoreDHWBoostState(void);
 void RestoreServerControlMode(void);
 void ExitServerControlMode(void);
+void SetZoneProhibit(uint8_t Index, uint8_t OnOff);
+uint8_t ControlModeInDirection(uint8_t Mode, bool Cool);
+void ZoneClimateMode(uint8_t Zone, const String& Request);
 const char* SystemOperationModeText(void);
 void Zone1Report(void);
 void Zone2Report(void);
 void HotWaterReport(void);
 void SystemReport(void);
+void AddServiceValue(JsonDocument& doc, const __FlashStringHelper* Key, uint8_t ServiceCode, int16_t Value);
 void ConfigurationReport(void);
 void AdvancedReport(void);
 void AdvancedTwoReport(void);
@@ -486,6 +493,12 @@ const unsigned long ENERGY_MAX_SAMPLE_MS = 60000;  // Longest interval the energ
 unsigned long buttonPressStartTime = 0;            // variable for comparing millis counter
 unsigned long lastBlinkTime = 0;                   // variable for comparing millis counter
 unsigned long PortalRetryMillis = 0;               // Last STA retry while the config portal is open
+unsigned long PortalNoClientMillis = 0;            // Last time the config portal AP had no device joined
+#define PORTAL_CLIENT_GRACE 300000UL               // A device on the portal AP holds off the saved WiFi retry for this long, then retries carry on around it
+#define MQTT_WIFI_RESET_FIRST 300000UL             // WiFi connected but no MQTT broker for 5 min: reconnect the WiFi
+#define MQTT_WIFI_RESET_REPEAT 900000UL            // ...and every 15 min after that
+#define MQTT_RESTART_AFTER 3600000UL               // Still no broker after 60 min: restart, once (only if a broker has been connected since boot)
+#define RESTART_HOLD_MAX 7200000UL                 // Longest an automatic restart waits for a lockout, DHW boost or write to finish
 bool buttonWasPressed = false;
 bool ledState = false;
 int FTCLoopSpeed, CPULoopSpeed;  // variable for holding loop time in ms
@@ -534,7 +547,9 @@ static bool eth_connected = false;
 #define ROAM_WEAK_RSSI -70            // Au-dessus : signal correct, aucun scan
 #define ROAM_MIN_GAIN 8               // Gain minimum (dB) pour changer de borne
 #define ROAM_UNLOCK_AFTER 30000UL     // Borne choisie injoignable depuis 30 s : on accepte n'importe quelle borne
+#define ROAM_CLEAR_LOCK_EVERY 2000UL  // Connected with the AP lock still saved: interval between attempts to clear it
 unsigned long RoamLastCheck = 0;
+unsigned long RoamLockMillis = 0;  // Last roam, unlock or lock clearing attempt
 bool RoamScanRunning = false;
 bool RoamBssidLocked = false;
 unsigned long RoamCount = 0;  // Number of WiFi reconnection attempts launched by the roam code (AP change + unlock)
@@ -544,10 +559,19 @@ String RoamPSK = "";
 
 
 
+#if defined(ESP32) && !defined(ARDUINO_WT32_ETH01)
+bool ClearSavedAPLock(void);
+#endif
+
 void setup() {
   LatestFirmwareVersion = FirmwareVersion;
 
   WiFi.mode(WIFI_STA);         // explicitly set mode, esp defaults to STA+AP
+#if defined(ESP32) && !defined(ARDUINO_WT32_ETH01)
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);  // Join the strongest AP with the network name, not the first one found
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+  ClearSavedAPLock();  // A restart with a roam lock saved would otherwise only ever try that one AP
+#endif
   DEBUGPORT.begin(DEBUGBAUD);  // Start Debug
 
   HEATPUMP_STREAM.begin(SERIAL_BAUD, SERIAL_CONFIG, FTCCable_RxPin, FTCCable_TxPin);  // Rx, Tx
@@ -815,7 +839,7 @@ void loop() {
       myLED.setPixel(0, L_RED, 1);
 #endif
     }  // Oneshot to start the timer
-    if (millis() - wifipreviousMillis >= 300000) {
+    if (millis() - wifipreviousMillis >= 300000 && RestartAllowed(millis() - wifipreviousMillis - 300000)) {
 #ifdef ESP8266                          // Define the Witty ESP8266 Ports
       digitalWrite(Red_RGB_LED, HIGH);  // Flash the Red LED
       delay(500);
@@ -839,7 +863,9 @@ void loop() {
       myLED.brightness(0, 1);
       delay(500);
       myLED.brightness(LED_BRIGHT, 1);
-      ESP.restart();
+#endif
+#if defined(ESP32) && !defined(ARDUINO_WT32_ETH01)
+      ESP.restart();  // Every ESP32 WiFi board, not only the AtomS3
 #endif
     }  // Wait for 5 mins to try reconnects then force restart
 #if defined(ESP32) && !defined(ARDUINO_WT32_ETH01)
@@ -856,8 +882,11 @@ void loop() {
     myLED.setPixel(0, L_BLUE, 1);
 #endif
 #if defined(ESP32) && !defined(ARDUINO_WT32_ETH01)
-    // Saved WiFi and nobody on the portal AP: retry the saved network (any AP) every 60 s
-    if (wifiManager.getWiFiIsSaved() && WiFi.softAPgetStationNum() == 0 && millis() - PortalRetryMillis >= 60000UL) {
+    // Saved WiFi: retry the saved network (any AP) every 60 s. A device on the portal AP holds this off for 5 min only: the portal AP is open, so a phone used
+    // for the setup can join it by itself when the home WiFi drops, and used to block the retries (and the portal timeout) for as long as it stayed
+    if (WiFi.softAPgetStationNum() == 0) { PortalNoClientMillis = millis(); }
+    const unsigned long PortalClientFor = millis() - PortalNoClientMillis;
+    if (wifiManager.getWiFiIsSaved() && (PortalClientFor == 0 || PortalClientFor >= PORTAL_CLIENT_GRACE) && millis() - PortalRetryMillis >= 60000UL) {
       PortalRetryMillis = millis();
       DEBUG_PRINTLN(F("Config portal active, retrying saved WiFi"));
       WiFi.begin();
@@ -889,6 +918,9 @@ void loop() {
     WiFiOneShot = true;
     WiFiConnectedLastLoop = true;
   }
+
+  // -- MQTT Watchdog (WiFi connected, no broker) -- //
+  MQTTWatchdog();
 
 // -- Push Button Action Handler -- //
 //   Press < 5s    : Reboot
@@ -1199,6 +1231,64 @@ void loop() {
 }
 
 
+// Automatic restarts wait for anything that would be lost by one. A Short Cycle lockout or DHW boost keeps the user's Server Control Mode + prohibits in memory
+// only, so a restart part way through would leave the zones prohibited with nothing to put them back.
+// OverdueFor: how long the restart has been due (ms). It goes ahead after RESTART_HOLD_MAX, as a heat pump link that is also down could hold it forever.
+bool RestartAllowed(unsigned long OverdueFor) {
+  if (OverdueFor >= RESTART_HOLD_MAX) { return true; }
+  if (ShortCycleProtectionActive || NormalHWBoostOperating == 1 || update_in_progress || shouldSaveConfig) { return false; }
+  if (HeatPump.Status.HasAnsweredDips && (cmd_queue_length > 0 || WriteInProgress)) { return false; }  // Writes are held until the first read cycle, so do not wait for them before it
+  return true;
+}
+
+// WiFi reports connected (or Ethernet), but no MQTT broker is. handleMQTTState only repeats the same connection, and the WiFi handler restarts on WiFi.status(),
+// which can stay at connected after the link has gone (the ESP32 core leaves it unchanged when the disconnect reason is AUTH_EXPIRE).
+// First the WiFi is reconnected. If there is still no broker after an hour the bridge restarts, but only if one has been connected since boot: with the broker
+// switched off for days that is a single restart, not one every hour.
+void MQTTWatchdog(void) {
+  static bool ConnectedSinceBoot = false;
+  static unsigned long LastPass = 0;
+  static unsigned long DownFor = 0;  // Counts only while the network is up, a WiFi loss has its own handling
+  static unsigned long NextWiFiReset = MQTT_WIFI_RESET_FIRST;
+
+  const unsigned long Now = millis();
+  const unsigned long Elapsed = Now - LastPass;
+  LastPass = Now;
+
+  const bool Broker1Set = strcmp(mqttSettings.hostname, "IPorDNS") != 0 && strcmp(mqttSettings.hostname, "") != 0;
+  const bool Broker2Set = strcmp(mqttSettings.hostname2, "IPorDNS") != 0 && strcmp(mqttSettings.hostname2, "") != 0;
+  const bool Connected = MQTTClient1.connected() || MQTTClient2.connected();
+  if (Connected) { ConnectedSinceBoot = true; }
+  if (Connected || (!Broker1Set && !Broker2Set)) {
+    DownFor = 0;
+    NextWiFiReset = MQTT_WIFI_RESET_FIRST;
+    return;
+  }
+#ifndef ARDUINO_WT32_ETH01
+  if (WiFi.status() != WL_CONNECTED || wifiManager.getConfigPortalActive()) { return; }
+#endif
+  if (DownFor < 0x7FFFFFFFUL) { DownFor += Elapsed; }
+
+  if (ConnectedSinceBoot && DownFor >= MQTT_RESTART_AFTER && RestartAllowed(DownFor - MQTT_RESTART_AFTER)) {
+    DEBUG_PRINTLN(F("No MQTT broker for 60 min, restarting"));
+    delay(200);
+    RebootBridge();
+  }
+#ifndef ARDUINO_WT32_ETH01
+  if (DownFor >= NextWiFiReset) {
+    NextWiFiReset = DownFor + MQTT_WIFI_RESET_REPEAT;
+    DEBUG_PRINTLN(F("WiFi connected but no MQTT broker, reconnecting WiFi"));
+#ifdef ESP8266
+    WiFi.reconnect();
+#else
+    WiFi.disconnect(false, false, 1000);  // Wait for the link to drop: begin() does nothing while still connected
+    WiFi.begin();                         // If this fails, the WiFi handler restarts the bridge after 5 min
+#endif
+  }
+#endif
+}
+
+
 void RebootBridge(void) {
 #ifdef ESP8266
   ESP.reset();
@@ -1299,6 +1389,105 @@ void ExitServerControlMode(void) {
   unitSettings.scm_active = false;
   SCMRestorePending = false;
   shouldSaveConfig = true;
+}
+
+// Zone prohibit set from a climate entity. Index is the position in the saved copies: 2 = Z1 Heating, 3 = Z1 Cooling, 4 = Z2 Heating, 5 = Z2 Cooling
+void SetZoneProhibit(uint8_t Index, uint8_t OnOff) {
+  const uint8_t Flags[4] = { TX_MESSAGE_SETTING_HEAT_Z1_INH_Flag, TX_MESSAGE_SETTING_COOL_Z1_INH_Flag, TX_MESSAGE_SETTING_HEAT_Z2_INH_Flag, TX_MESSAGE_SETTING_COOL_Z2_INH_Flag };
+  uint8_t* const Live[4] = { &HeatPump.Status.ProhibitHeatingZ1, &HeatPump.Status.ProhibitCoolingZ1, &HeatPump.Status.ProhibitHeatingZ2, &HeatPump.Status.ProhibitCoolingZ2 };
+  if (Index < 2 || Index > 5) { return; }
+  dhw_svc_pre[Index] = shortcycleprotection_svc_pre[Index] = OnOff;  // Keep the boost + lockout saved copies current
+  if (ShortCycleProtectionActive) { return; }                        // The lockout holds every zone prohibit on. The saved copy just changed is written when it ends
+  if (*Live[Index - 2] == OnOff) { return; }                         // Nothing to change
+  MQTTWriteReceived("MQTT Climate Mode Prohibit", 16);
+  HeatPump.SetProhibits(Flags[Index - 2], OnOff);
+  *Live[Index - 2] = OnOff;
+}
+
+// The same type of control (Temperature, Flow or Compensation) in the direction asked for. Dry Up has no cooling equivalent and is returned as it is
+uint8_t ControlModeInDirection(uint8_t Mode, bool Cool) {
+  switch (Mode) {
+    case HEATING_CONTROL_MODE_ZONE_TEMP:
+    case HEATING_CONTROL_MODE_COOL_ZONE_TEMP: return Cool ? HEATING_CONTROL_MODE_COOL_ZONE_TEMP : HEATING_CONTROL_MODE_ZONE_TEMP;
+    case HEATING_CONTROL_MODE_FLOW_TEMP:
+    case HEATING_CONTROL_MODE_COOL_FLOW_TEMP: return Cool ? HEATING_CONTROL_MODE_COOL_FLOW_TEMP : HEATING_CONTROL_MODE_FLOW_TEMP;
+    case HEATING_CONTROL_MODE_COMPENSATION:
+    case HEATING_CONTROL_MODE_COOL_COMPENSATION: return Cool ? HEATING_CONTROL_MODE_COOL_COMPENSATION : HEATING_CONTROL_MODE_COMPENSATION;
+    default: return Mode;
+  }
+}
+
+// Mode command (heat / cool / off) from a zone climate entity (#97).
+// Heat and cool set the direction of the whole system: one zone cannot heat while the other cools, so both zones are written in one message.
+// Complex 2 zone: each zone keeps its own type of control, e.g. Heating Temperature + Heating Flow. Simple 2 zone: Zone 2 must be in the same mode as Zone 1.
+// A zone already in that direction is not a change: its mode stays as it is and its Onboard Compensation Curve stays on.
+// The prohibits are per zone. Off prohibits this zone in the direction the system is running, heat and cool remove that prohibit, matching how the entity
+// works out its state (#88). They only work in Server Control Mode, so without it Off is ignored, and heat / cool only change the direction.
+void ZoneClimateMode(uint8_t Zone, const String& Request) {
+  const bool Off = (Request == "off");
+  const bool Cool = (Request == "cool");
+  const bool Has2Zone = HeatPump.Status.Has2Zone;
+  const bool Complex2Zone = Has2Zone && !HeatPump.Status.Simple2Zone;  // Zone 2 has a mode of its own
+  if (!Off && !Cool && Request != "heat") { return; }
+  if (!HeatPump.Status.HasAnsweredDips) { return; }  // A2W only, and the settings below are not known until the first read cycle is complete
+  if (Zone == 2 && !Has2Zone) { return; }            // No Zone 2
+
+  // The user's Server Control Mode, not the temporary use of it by a DHW boost or a Short Cycle lockout
+  uint8_t UserSCM = HeatPump.Status.SvrControlMode;
+  if (NormalHWBoostOperating == 1) {
+    UserSCM = dhw_svc_pre[0];
+  } else if (ShortCycleProtectionActive) {
+    UserSCM = shortcycleprotection_svc_pre[0];
+  }
+  const uint8_t Heating = (Zone == 1) ? 2 : 4;  // Index of this zone's heating prohibit, cooling is the next one
+
+  if (Off) {
+    if (UserSCM) {
+      SetZoneProhibit(Heating + (HeatPump.Status.HeatCool == 1 ? 1 : 0), 1);
+    } else {
+      DEBUG_PRINTLN(F("Climate mode off ignored: needs Server Control Mode"));
+    }
+    return;
+  }
+
+  const uint8_t OldZ1 = HeatPump.Status.HeatingControlModeZ1;
+  const uint8_t OldZ2 = HeatPump.Status.HeatingControlModeZ2;
+  if (Cool && (!HeatPump.Status.HasCooling || OldZ1 == HEATING_CONTROL_MODE_DRY_UP || (Complex2Zone && OldZ2 == HEATING_CONTROL_MODE_DRY_UP))) {
+    DEBUG_PRINTLN(F("Climate mode cool ignored: cooling is not enabled on the FTC, or Dry Up is running"));
+    return;
+  }
+
+  if (UserSCM) { SetZoneProhibit(Heating + (Cool ? 1 : 0), 0); }
+
+  const uint8_t NewZ1 = ControlModeInDirection(OldZ1, Cool);
+  uint8_t NewZ2 = OldZ2;
+  if (Complex2Zone) {
+    NewZ2 = ControlModeInDirection(OldZ2, Cool);
+  } else if (Has2Zone) {
+    NewZ2 = NewZ1;
+  }
+  if (NewZ1 == OldZ1 && (!Complex2Zone || NewZ2 == OldZ2)) { return; }  // Already in this direction. Zone 1 decides unless Zone 2 has a mode of its own
+
+  MQTTWriteReceived("MQTT Climate Mode Direction", 4);
+  if (Has2Zone) {
+    HeatPump.SetHeatingControlModes(NewZ1, NewZ2);
+  } else {
+    HeatPump.SetHeatingControlMode(NewZ1, SET_HEATING_CONTROL_MODE_Z1);
+  }
+  HeatPump.Status.HeatingControlModeZ1 = NewZ1;
+  HeatPump.Status.HeatingControlModeZ2 = NewZ2;
+  HeatPump.Status.HeatCool = Cool ? 1 : 0;  // Optimistic, until the FTC reports it, so an Off straight after prohibits the right direction
+
+  // The rest is as the Zone Operation Mode commands do for the same change
+  if (NewZ1 != OldZ1) {
+    if (NewZ1 == HEATING_CONTROL_MODE_FLOW_TEMP) { HeatPump.SetFlowSetpoint(HeatPump.Status.Zone1FlowTemperatureSetpoint, NewZ1, ZONE1); }
+    if ((NewZ1 == HEATING_CONTROL_MODE_FLOW_TEMP || NewZ1 == HEATING_CONTROL_MODE_COOL_FLOW_TEMP) && unitSettings.z1_active) { ModifyCompCurveState(1, false, 1, 0); }
+  }
+  if (Complex2Zone && NewZ2 != OldZ2) {
+    if (NewZ2 == HEATING_CONTROL_MODE_FLOW_TEMP) { HeatPump.SetFlowSetpoint(HeatPump.Status.Zone2FlowTemperatureSetpoint, NewZ2, ZONE2); }
+    if ((NewZ2 == HEATING_CONTROL_MODE_FLOW_TEMP || NewZ2 == HEATING_CONTROL_MODE_COOL_FLOW_TEMP) && unitSettings.z2_active) { ModifyCompCurveState(2, false, 1, 0); }
+  }
+  if (NewZ1 == HEATING_CONTROL_MODE_ZONE_TEMP || NewZ1 == HEATING_CONTROL_MODE_COOL_ZONE_TEMP) { write_thermostats(); }
 }
 
 void HandleConnectionAttempts(void) {
@@ -1767,6 +1956,10 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
       HeatPump.SetHeatingControlMode(HEATING_CONTROL_MODE_COOL_COMPENSATION, SET_HEATING_CONTROL_MODE_Z2);
       HeatPump.Status.HeatingControlModeZ2 = HEATING_CONTROL_MODE_COOL_COMPENSATION;
     }
+  } else if ((Topic == MQTTCommandZone1ClimateMode) || (Topic == MQTTCommand2Zone1ClimateMode)) {
+    ZoneClimateMode(1, Payload);
+  } else if ((Topic == MQTTCommandZone2ClimateMode) || (Topic == MQTTCommand2Zone2ClimateMode)) {
+    ZoneClimateMode(2, Payload);
   } else if ((Topic == MQTTCommandSystemSvrMode) || (Topic == MQTTCommand2SystemSvrMode)) {
     MQTTWriteReceived("MQTT Server Control Mode", 17);
     HeatPump.SetSvrControlMode(Payload.toInt(), HeatPump.Status.ProhibitDHW, HeatPump.Status.ProhibitHeatingZ1, HeatPump.Status.ProhibitCoolingZ1, HeatPump.Status.ProhibitHeatingZ2, HeatPump.Status.ProhibitCoolingZ2);
@@ -2068,7 +2261,7 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
 
         // Optimistic HA
         if (!AC.Status.tempMode) {
-          AC.Status.Temperature = AC.lookupByteMapIndex(AC.TEMP_MAP, 16, doc["SetTempSetpoint"]);
+          AC.Status.Temperature = AC.LegacySetpointIndex(doc["SetTempSetpoint"].as<float>());  // Same rounding and limits as the value written
         } else {
           AC.Status.Temperature = doc["SetTempSetpoint"].as<float>();
         }
@@ -2689,7 +2882,11 @@ void StatusReport(void) {
   doc[F("FTCReplyTime")] = HeatPump.Lastmsbetweenmsg();
   doc[F("FTCVersion")] = FTCString[HeatPump.Status.FTCVersion];
   doc[F("FTCSoftwareVersion")] = HeatPump.Status.FTCSoftware;
-  if (HeatPump.SVCPopulated) { doc[F("OutdoorSoftwareVersion")] = HeatPump.Status.OutdoorFirmware; }
+  if (HeatPump.Status.OutdoorFirmware[0] != 0) {  // Service code 90, null until answered (as the service code values in ConfigurationReport)
+    doc[F("OutdoorSoftwareVersion")] = HeatPump.Status.OutdoorFirmware;
+  } else {
+    doc[F("OutdoorSoftwareVersion")] = nullptr;
+  }
   if (MELCloud_Adapter_Connected) {
     doc[F("MELCloud_Status")] = MELCloudStatusString[MELCloud.Status.MEL_Online];
   } else {
@@ -2782,6 +2979,15 @@ void UpdateReport(void) {
   MQTTClient2.publish(MQTT_2_STATUS_WIFISTATUS_UPDATE.c_str(), Buffer, false);
 }
 
+// Adds a value read by service code to a report, or null if this unit has not answered that code
+void AddServiceValue(JsonDocument& doc, const __FlashStringHelper* Key, uint8_t ServiceCode, int16_t Value) {
+  if (HeatPump.Status.ServiceCodesAnswered & (1UL << ServiceCode)) {
+    doc[Key] = Value;
+  } else {
+    doc[Key] = nullptr;
+  }
+}
+
 void ConfigurationReport(void) {
   JsonDocument doc;
   char Buffer[2048];
@@ -2801,22 +3007,23 @@ void ConfigurationReport(void) {
   doc[F("HasR290DualComp")] = HeatPump.Status.HasR290DualComp;
   doc[F("HasElectricMeter")] = HeatPump.Status.HasElectricMeter;
   doc[F("HasHeatMeter")] = HeatPump.Status.HasHeatMeter;
-  // Publish only when available
-  if (HeatPump.SVCPopulated || HeatPump.Status.CompOpTimes != 0) { doc[F("CompOpTimes")] = HeatPump.Status.CompOpTimes; }
-  if (HeatPump.SVCPopulated || HeatPump.Status.LiquidTemp != 0) { doc[F("LiquidTemp")] = HeatPump.Status.LiquidTemp; }
-  if (HeatPump.SVCPopulated || HeatPump.Status.TH4Discharge != 0) { doc[F("TH4Discharge")] = HeatPump.Status.TH4Discharge; }
-  if (HeatPump.SVCPopulated || HeatPump.Status.Superheat != 0) { doc[F("Superheat")] = HeatPump.Status.Superheat; }
-  if (HeatPump.SVCPopulated || HeatPump.Status.Subcool != 0) { doc[F("Subcool")] = HeatPump.Status.Subcool; }
-  if (HeatPump.SVCPopulated || HeatPump.Status.TH8HeatSink != 0) { doc[F("TH8HeatSink")] = HeatPump.Status.TH8HeatSink; }
-  if (HeatPump.SVCPopulated || HeatPump.Status.TH6Pipe != 0) { doc[F("TH6Pipe")] = HeatPump.Status.TH6Pipe; }
-  if (HeatPump.SVCPopulated || HeatPump.Status.TH32Pipe != 0) { doc[F("TH32Pipe")] = HeatPump.Status.TH32Pipe; }
-  if (HeatPump.SVCPopulated || HeatPump.Status.Fan1RPM != 0) { doc[F("Fan1RPM")] = HeatPump.Status.Fan1RPM; }
-  if (HeatPump.SVCPopulated || HeatPump.Status.Fan2RPM != 0) { doc[F("Fan2RPM")] = HeatPump.Status.Fan2RPM; }
-  if (HeatPump.SVCPopulated || HeatPump.Status.LEVA != 0) { doc[F("LEVA")] = HeatPump.Status.LEVA; }
-  if (HeatPump.SVCPopulated || HeatPump.Status.LEVB != 0) { doc[F("LEVB")] = HeatPump.Status.LEVB; }
-  if (HeatPump.SVCPopulated || HeatPump.Status.HasR290DualComp) { doc[F("LEVC")] = HeatPump.Status.LEVC; }                  // Only Applies to multi-compressor units e.g. R290
-  //if (HeatPump.SVCPopulated || HeatPump.Status.HasR290DualComp) { doc[F("R290FixedRun")] = HeatPump.Status.Contactor52C; }  // Only Applies to multi-compressor units e.g. R290
-  if (HeatPump.SVCPopulated || HeatPump.Status.TH33 != 0) { doc[F("TH33")] = HeatPump.Status.TH33; }
+  // Service code values: null until the unit has answered that code, which Home Assistant shows as Unknown. Some units (FTC4, small SUZ) never answer.
+  // Leaving the key out logs a template warning or error on every report, and SVCPopulated only means every code has been asked for, so it let a false 0 through (#97)
+  AddServiceValue(doc, F("CompOpTimes"), 3, HeatPump.Status.CompOpTimes);
+  AddServiceValue(doc, F("LiquidTemp"), 5, HeatPump.Status.LiquidTemp);
+  AddServiceValue(doc, F("TH4Discharge"), 4, HeatPump.Status.TH4Discharge);
+  AddServiceValue(doc, F("Superheat"), 12, HeatPump.Status.Superheat);
+  AddServiceValue(doc, F("Subcool"), 13, HeatPump.Status.Subcool);
+  AddServiceValue(doc, F("TH8HeatSink"), 10, HeatPump.Status.TH8HeatSink);
+  AddServiceValue(doc, F("TH6Pipe"), 7, HeatPump.Status.TH6Pipe);
+  AddServiceValue(doc, F("TH32Pipe"), 6, HeatPump.Status.TH32Pipe);
+  AddServiceValue(doc, F("Fan1RPM"), 19, HeatPump.Status.Fan1RPM);
+  AddServiceValue(doc, F("Fan2RPM"), 20, HeatPump.Status.Fan2RPM);
+  AddServiceValue(doc, F("LEVA"), 22, HeatPump.Status.LEVA);
+  AddServiceValue(doc, F("LEVB"), 23, HeatPump.Status.LEVB);
+  AddServiceValue(doc, F("LEVC"), 24, HeatPump.Status.LEVC);  // Only Applies to multi-compressor units e.g. R290
+  //AddServiceValue(doc, F("R290FixedRun"), 54, HeatPump.Status.Contactor52C);  // Only Applies to multi-compressor units e.g. R290. Code 54 is outside ServiceCodesAnswered (0-31)
+  AddServiceValue(doc, F("TH33"), 8, HeatPump.Status.TH33);
 
   doc[F("HB_ID")] = Heart_Value;
 
@@ -3148,9 +3355,12 @@ void write_thermostats() {
 // Compared with its own last write, not the FTC's reported FSP, so a value the FTC stores differently cannot cause a rewrite on every tick.
 void dhw_flow_follower() {
   static float DHWFollowFSP = 0;  // FSP last written by DHW following in this run
-  if (HeatPump.Status.DHWActive == 1 && HeatPump.Status.HeatingControlModeZ1 == 1 && unitSettings.shortcycleprotectionenabled && (unitSettings.z1_active || unitSettings.z2_active)) {
+  // DHWActive (0x05) is read after the operation mode (0x26), so it can still be set once Hot Water has ended: check the mode too, or this could overwrite the hand back (#95)
+  const bool DHWMode = (HeatPump.Status.SystemOperationMode == 1 || HeatPump.Status.SystemOperationMode == 6);
+  // Zone 1 Comp Curve only: this writes the Zone 1 FSP, and only the Zone 1 curve hands it back afterwards
+  if (DHWMode && HeatPump.Status.DHWActive == 1 && HeatPump.Status.HeatingControlModeZ1 == 1 && unitSettings.shortcycleprotectionenabled && unitSettings.z1_active) {
     if (!DHWFlowFollowingActive) { DHWFollowFSP = HeatPump.Status.Zone1FlowTemperatureSetpoint; }  // First tick of this run: start from the current FSP
-    float Target = HeatPump.Status.HeaterOutputFlowTemperature;
+    float Target = ControlFlowTemperature();  // The flow the FTC compares with the FSP: Zone 1 flow (THW6) with a Mixing Tank, which does not rise with the DHW flow (#95)
     if (Target > 0 && cmd_queue_length == 0 && fabsf(Target - DHWFollowFSP) >= DHW_Follow_Min_Change - 0.05f) {
       HeatPump.SetFlowSetpoint(Target, HEATING_CONTROL_MODE_FLOW_TEMP, ZONE1);
       write_thermostats();
@@ -3189,6 +3399,13 @@ void post_dhw_flow_follower(void) {
     Flow_Inc_Count = 0;    // Reset Flow Following Counter first: CalculateCompCurve() skips its write while it is set
     FollowOffset = 0;
     CalculateCompCurve();  // Write the Comp Curve flow setpoint back
+    // CalculateCompCurve() skips its write while DHWActive is still set from the previous read cycle (0x05 is read after 0x26), and returns early in the defrost window.
+    // This only runs once, so make sure the curve is written here, otherwise the FSP stays at the DHW value until the next 5 min recalculation (#95)
+    if (unitSettings.z1_active && Z1_CurveFSP > 0 && fabsf(Z1_CurveFSP - HeatPump.Status.Zone1FlowTemperatureSetpoint) >= 0.05f) {
+      HeatPump.SetFlowSetpoint(Z1_CurveFSP, HeatPump.Status.HeatingControlModeZ1, ZONE1);
+      write_thermostats();
+      HeatPump.Status.Zone1FlowTemperatureSetpoint = Z1_CurveFSP;  // Optimistic, the FTC is slow to report it back
+    }
     return;
   }
 
@@ -3781,7 +3998,27 @@ void HttpEvent(HttpEvent_t* event) {
 
 
 #if defined(ESP32) && !defined(ARDUINO_WT32_ETH01)
+// A roam locks the WiFi settings to one AP (BSSID + channel), and the ESP32 saves those settings to flash. WiFi.persistent(false) does not prevent that: it is
+// only read when the WiFi driver starts. So the lock is taken out of the saved settings again, once connected and at boot. The connection itself is not affected.
+// Returns false if the settings could not be read or written (e.g. a connection attempt is in progress).
+bool ClearSavedAPLock(void) {
+  wifi_config_t conf;
+  if (esp_wifi_get_config(WIFI_IF_STA, &conf) != ESP_OK) { return false; }
+  if (conf.sta.ssid[0] == 0) { return true; }                                                                                    // No WiFi saved
+  if (!conf.sta.bssid_set && conf.sta.channel == 0 && conf.sta.scan_method == WIFI_ALL_CHANNEL_SCAN) { return true; }  // Nothing to change, so no flash write
+  conf.sta.bssid_set = 0;
+  memset(conf.sta.bssid, 0, sizeof(conf.sta.bssid));
+  conf.sta.channel = 0;
+  conf.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+  conf.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+  return esp_wifi_set_config(WIFI_IF_STA, &conf) == ESP_OK;
+}
+
 void WiFiRoamHandler(bool JustConnected) {
+  if (RoamBssidLocked && millis() - RoamLockMillis >= ROAM_CLEAR_LOCK_EVERY) {  // Connected after a roam or an unlock
+    RoamLockMillis = millis();
+    if (ClearSavedAPLock()) { RoamBssidLocked = false; }
+  }
   if (JustConnected) {
     RoamLastCheck = millis() - ROAM_CHECK_INTERVAL + ROAM_FIRST_CHECK;
     RoamScanRunning = false;
@@ -3825,25 +4062,23 @@ void WiFiRoamHandler(bool JustConnected) {
     DEBUG_PRINT(F(" dBm -> "));
     DEBUG_PRINT(BestRSSI);
     DEBUG_PRINTLN(F(" dBm"));
-    WiFi.persistent(false);  // Le choix de borne reste en RAM : au redémarrage, connexion standard
     RoamCount++;
+    RoamBssidLocked = true;  // Cleared by ClearSavedAPLock() once connected
     WiFi.begin(RoamSSID.c_str(), RoamPSK.c_str(), TargetChannel, TargetBSSID);
-    WiFi.persistent(true);
-    RoamBssidLocked = true;
+    RoamLockMillis = millis();
     return;
   }
   WiFi.scanDelete();
 }
 
 void WiFiRoamUnlock(unsigned long DisconnectedFor) {
-  if (RoamBssidLocked && DisconnectedFor >= ROAM_UNLOCK_AFTER) {
-    RoamBssidLocked = false;
+  // Repeats every 30 s until connected (WiFiRoamHandler then clears RoamBssidLocked), in case an attempt does not start
+  if (RoamBssidLocked && DisconnectedFor >= ROAM_UNLOCK_AFTER && millis() - RoamLockMillis >= ROAM_UNLOCK_AFTER) {
     DEBUG_PRINTLN(F("WiFi roam: borne perdue, reconnexion sans verrouillage"));
-    WiFi.persistent(false);
     WiFi.disconnect(false, false);
     RoamCount++;
     WiFi.begin(RoamSSID.c_str(), RoamPSK.c_str());
-    WiFi.persistent(true);
+    RoamLockMillis = millis();
   }
 }
 #endif

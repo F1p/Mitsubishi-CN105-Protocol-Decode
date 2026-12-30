@@ -56,6 +56,13 @@ Enter WiFi Details and scroll down to configure your Home Assistant Settings in 
 Press Save, the unit will restart - 
 When connected to WiFi & MQTT the LED on the unit will display Green
 When connected to WiFi, but not MQTT the LED on the unit will display Orange 
+When not connected to WiFi the LED on the unit will display Red (or Blue while its setup access point is open)
+
+If the connection is lost the unit recovers by itself:
+- No WiFi for 5 minutes: it restarts. If the WiFi is still down it opens the setup access point and keeps trying the saved WiFi every minute
+- WiFi connected but no MQTT for 5 minutes: it reconnects the WiFi, and again every 15 minutes
+- Still no MQTT after 60 minutes: it restarts once
+- A restart waits for a Short Cycle Protection lockout or DHW Boost to finish
 
 
 If you need to make changes to MQTT settings, you can now visit the IP address or http://heatpump.local of the unit to make configuration changes. 

@@ -16,6 +16,7 @@
 |  Holiday Mode | On/Off | Switches the FTC's Holiday Mode on or off |
 |  DHW Mode | Normal/Eco | The FTC's hot water operating mode |
 |  Thermostats (DHW, Zone 1, Zone 2) | Temperature | The target temperature for hot water (0-60C, 70C on R290 units, 0.5C steps) and for each zone's room temperature (10-30C, 0.5C steps) |
+|  Thermostat Mode (Zone 1, Zone 2 and Flow Thermostats) | Heat/Cool/Off | **Heat** and **Cool** set the direction of the whole system, because one zone cannot heat while the other cools: both zones change, keeping the type of control (Temperature, Flow or Compensation). On a complex 2 zone system each zone keeps its own type, on a simple 2 zone system Zone 2 is set to the same mode as Zone 1. They also remove the prohibit of the zone the command was sent to. The other zone runs in the new direction too, unless it is prohibited in that direction. **Off** turns on the zone's prohibit for the direction the system is in. The prohibits need Server Control Mode: without it Off is ignored, and Heat/Cool only change the direction. During a Short Cycle Protection lockout, prohibit changes apply when the lockout ends. Changing the direction of a zone in a Flow mode turns its Onboard Compensation Curve off, as the Zone Operation Mode does, and leaves the flow setpoint as it is, so check it suits the new direction. Cool is ignored if cooling is not enabled on the FTC, or during Dry Up |
 |  Flow Thermostats | On/Off  | You must be in a Flow control Mode to change flow thermostats, current temperature can be obtained from the sensors. The flow setpoint range is 5-60C in 0.1C steps |
 |  MELCloud Read Only | On/Off | While on, the bridge does not pass any write requests from MELCloud to the FTC (see service codes 997 and 996). Only available while a MELCloud adapter is connected |
 |  Firmware Update | Install | Installs the latest firmware over the air (ESP32 hardware only), the same as service code 995. Held off while a DHW Boost is running |
@@ -287,6 +288,8 @@ On the CN105 protocol the limit is byte 13 of the 0x34 set command, see [Protoco
 
 # Service Codes
 These depend on your outdoor unit and can be located within the [Service Manuals specific to your unit](https://www.manualslib.com/manual/795612/Mitsubishi-Electric-Par-21maa.html?page=51)
+
+The bridge also reads some of these codes itself to provide sensors in Home Assistant. Not every unit answers them: on some FTC4 systems and small SUZ outdoor units these sensors stay **Unknown**, which is normal. After a restart they are Unknown until the bridge has read each one, which takes around 15 minutes
 
 *Using MQTT Explorer or Home Assistant Automations, you can publish Service Codes to: `<base topic>/Command/System/Svc`*
 

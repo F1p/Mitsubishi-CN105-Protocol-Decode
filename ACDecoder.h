@@ -99,7 +99,7 @@ public:
   void SetPayloadByte(uint8_t Data, uint8_t Location);
   uint8_t PrepareTxCommand(uint8_t *Buffer);
   void EncodePower(uint8_t setting);
-  void EncodeSetpoint(uint8_t setting, bool floatMode);
+  void EncodeSetpoint(uint8_t setting, bool legacyIndex);
   void EncodeSetMode(uint8_t setting);
   void EncodeFanSpeed(uint8_t setting);
   void EncodeVane(uint8_t setting);

@@ -588,6 +588,8 @@ void ECODANDECODER::Process0x0F(uint8_t *Buffer, EcodanStatus *Status) {  // FTC
     Status->TH33 = ExtractUInt8_v5(Buffer, 12);                // FTC7 Only Parameters
     Status->Superheat = ExtractUInt8_v4(Buffer, 13);           // FTC7 Only Parameters
     Status->Subcool = ExtractUInt8_v3(Buffer, 14);             // FTC7 Only Parameters
+    // The same values as service codes 4, 5, 7, 6, 10, 8, 12 and 13, which are not requested when they are supplied here
+    Status->ServiceCodesAnswered |= (1UL << 4) | (1UL << 5) | (1UL << 6) | (1UL << 7) | (1UL << 8) | (1UL << 10) | (1UL << 12) | (1UL << 13);
   }
 }
 
@@ -991,6 +993,8 @@ void ECODANDECODER::Process0xA3(uint8_t *Buffer, EcodanStatus *Status) {
     // Data Packets
     Status->LastServiceCodeNumber = ServiceCode = Buffer[2];  // Decode the reply to Update the correct Value
 
+    if (ServiceCode < 32) { Status->ServiceCodesAnswered |= (1UL << ServiceCode); }
+
     // Process into the correct locations
     if (ServiceCode == 3) {
       Status->CompOpTimes = ExtractInt16_v2_Signed(Buffer, 4);  // Safe to parse as ExtractUInt16_v2 or *100 outside ESP
@@ -1226,6 +1230,15 @@ void ECODANDECODER::EncodeControlMode(uint8_t ControlMode, uint8_t Zone) {
   if (SET_HEATING_CONTROL_MODE_Z2 == Zone) {
     TxMessage.Payload[7] = ControlMode;
   }
+}
+
+
+// Both zones in one message, for a change between heating and cooling: the zones cannot be in different directions
+void ECODANDECODER::EncodeControlModes(uint8_t ControlModeZ1, uint8_t ControlModeZ2) {
+  TxMessage.Payload[0] = TX_MESSAGE_BASIC;
+  TxMessage.Payload[1] = SET_HEATING_CONTROL_MODE_Z1 | SET_HEATING_CONTROL_MODE_Z2;
+  TxMessage.Payload[6] = ControlModeZ1;
+  TxMessage.Payload[7] = ControlModeZ2;
 }
 
 

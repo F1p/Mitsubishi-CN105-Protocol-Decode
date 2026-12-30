@@ -30,12 +30,14 @@ String MQTT_COMMAND_ZONE1_NOMODE_SETPOINT = MQTT_COMMAND_ZONE1 + "/ThermostatSet
 String MQTT_COMMAND_ZONE1_HEAT_PROHIBIT = MQTT_COMMAND_ZONE1 + "/ProhibitHeating";
 String MQTT_COMMAND_ZONE1_COOL_PROHIBIT = MQTT_COMMAND_ZONE1 + "/ProhibitCooling";
 String MQTT_COMMAND_ZONE1_HEATINGMODE = MQTT_COMMAND_ZONE1 + "/HeatingMode";
+String MQTT_COMMAND_ZONE1_CLIMATEMODE = MQTT_COMMAND_ZONE1 + "/ClimateMode";
 
 String MQTT_COMMAND_ZONE2_FLOW_SETPOINT = MQTT_COMMAND_ZONE2 + "/FlowSetpoint";
 String MQTT_COMMAND_ZONE2_NOMODE_SETPOINT = MQTT_COMMAND_ZONE2 + "/ThermostatSetpoint";
 String MQTT_COMMAND_ZONE2_HEAT_PROHIBIT = MQTT_COMMAND_ZONE2 + "/ProhibitHeating";
 String MQTT_COMMAND_ZONE2_COOL_PROHIBIT = MQTT_COMMAND_ZONE2 + "/ProhibitCooling";
 String MQTT_COMMAND_ZONE2_HEATINGMODE = MQTT_COMMAND_ZONE2 + "/HeatingMode";
+String MQTT_COMMAND_ZONE2_CLIMATEMODE = MQTT_COMMAND_ZONE2 + "/ClimateMode";
 
 String MQTT_COMMAND_HOTWATER_MODE = MQTT_COMMAND_HOTWATER + "/Mode";
 String MQTT_COMMAND_HOTWATER_SETPOINT = MQTT_COMMAND_HOTWATER + "/Setpoint";
@@ -59,12 +61,14 @@ String MQTTCommandZone1NoModeSetpoint = MQTT_COMMAND_ZONE1_NOMODE_SETPOINT;
 String MQTTCommandZone1ProhibitHeating = MQTT_COMMAND_ZONE1_HEAT_PROHIBIT;
 String MQTTCommandZone1ProhibitCooling = MQTT_COMMAND_ZONE1_COOL_PROHIBIT;
 String MQTTCommandZone1HeatingMode = MQTT_COMMAND_ZONE1_HEATINGMODE;
+String MQTTCommandZone1ClimateMode = MQTT_COMMAND_ZONE1_CLIMATEMODE;
 
 String MQTTCommandZone2FlowSetpoint = MQTT_COMMAND_ZONE2_FLOW_SETPOINT;
 String MQTTCommandZone2NoModeSetpoint = MQTT_COMMAND_ZONE2_NOMODE_SETPOINT;
 String MQTTCommandZone2ProhibitHeating = MQTT_COMMAND_ZONE2_HEAT_PROHIBIT;
 String MQTTCommandZone2ProhibitCooling = MQTT_COMMAND_ZONE2_COOL_PROHIBIT;
 String MQTTCommandZone2HeatingMode = MQTT_COMMAND_ZONE2_HEATINGMODE;
+String MQTTCommandZone2ClimateMode = MQTT_COMMAND_ZONE2_CLIMATEMODE;
 
 String MQTTCommandHotwaterMode = MQTT_COMMAND_HOTWATER_MODE;
 String MQTTCommandHotwaterSetpoint = MQTT_COMMAND_HOTWATER_SETPOINT;
@@ -117,12 +121,14 @@ String MQTT_2_COMMAND_ZONE1_NOMODE_SETPOINT = MQTT_2_COMMAND_ZONE1 + "/Thermosta
 String MQTT_2_COMMAND_ZONE1_HEAT_PROHIBIT = MQTT_2_COMMAND_ZONE1 + "/ProhibitHeating";
 String MQTT_2_COMMAND_ZONE1_COOL_PROHIBIT = MQTT_2_COMMAND_ZONE1 + "/ProhibitCooling";
 String MQTT_2_COMMAND_ZONE1_HEATINGMODE = MQTT_2_COMMAND_ZONE1 + "/HeatingMode";
+String MQTT_2_COMMAND_ZONE1_CLIMATEMODE = MQTT_2_COMMAND_ZONE1 + "/ClimateMode";
 
 String MQTT_2_COMMAND_ZONE2_FLOW_SETPOINT = MQTT_2_COMMAND_ZONE2 + "/FlowSetpoint";
 String MQTT_2_COMMAND_ZONE2_NOMODE_SETPOINT = MQTT_2_COMMAND_ZONE2 + "/ThermostatSetpoint";
 String MQTT_2_COMMAND_ZONE2_HEAT_PROHIBIT = MQTT_2_COMMAND_ZONE2 + "/ProhibitHeating";
 String MQTT_2_COMMAND_ZONE2_COOL_PROHIBIT = MQTT_2_COMMAND_ZONE2 + "/ProhibitCooling";
 String MQTT_2_COMMAND_ZONE2_HEATINGMODE = MQTT_2_COMMAND_ZONE2 + "/HeatingMode";
+String MQTT_2_COMMAND_ZONE2_CLIMATEMODE = MQTT_2_COMMAND_ZONE2 + "/ClimateMode";
 
 String MQTT_2_COMMAND_HOTWATER_MODE = MQTT_2_COMMAND_HOTWATER + "/Mode";
 String MQTT_2_COMMAND_HOTWATER_SETPOINT = MQTT_2_COMMAND_HOTWATER + "/Setpoint";
@@ -146,12 +152,14 @@ String MQTTCommand2Zone1NoModeSetpoint = MQTT_2_COMMAND_ZONE1_NOMODE_SETPOINT;
 String MQTTCommand2Zone1ProhibitHeating = MQTT_2_COMMAND_ZONE1_HEAT_PROHIBIT;
 String MQTTCommand2Zone1ProhibitCooling = MQTT_2_COMMAND_ZONE1_COOL_PROHIBIT;
 String MQTTCommand2Zone1HeatingMode = MQTT_2_COMMAND_ZONE1_HEATINGMODE;
+String MQTTCommand2Zone1ClimateMode = MQTT_2_COMMAND_ZONE1_CLIMATEMODE;
 
 String MQTTCommand2Zone2FlowSetpoint = MQTT_2_COMMAND_ZONE2_FLOW_SETPOINT;
 String MQTTCommand2Zone2NoModeSetpoint = MQTT_2_COMMAND_ZONE2_NOMODE_SETPOINT;
 String MQTTCommand2Zone2ProhibitHeating = MQTT_2_COMMAND_ZONE2_HEAT_PROHIBIT;
 String MQTTCommand2Zone2ProhibitCooling = MQTT_2_COMMAND_ZONE2_COOL_PROHIBIT;
 String MQTTCommand2Zone2HeatingMode = MQTT_2_COMMAND_ZONE2_HEATINGMODE;
+String MQTTCommand2Zone2ClimateMode = MQTT_2_COMMAND_ZONE2_CLIMATEMODE;
 
 String MQTTCommand2HotwaterMode = MQTT_2_COMMAND_HOTWATER_MODE;
 String MQTTCommand2HotwaterSetpoint = MQTT_2_COMMAND_HOTWATER_SETPOINT;
@@ -440,12 +448,14 @@ void readSettingsFromConfig() {
     MQTT_COMMAND_ZONE1_HEAT_PROHIBIT = MQTT_COMMAND_ZONE1 + "/ProhibitHeating";
     MQTT_COMMAND_ZONE1_COOL_PROHIBIT = MQTT_COMMAND_ZONE1 + "/ProhibitCooling";
     MQTT_COMMAND_ZONE1_HEATINGMODE = MQTT_COMMAND_ZONE1 + "/HeatingMode";
+    MQTT_COMMAND_ZONE1_CLIMATEMODE = MQTT_COMMAND_ZONE1 + "/ClimateMode";
 
     MQTT_COMMAND_ZONE2_FLOW_SETPOINT = MQTT_COMMAND_ZONE2 + "/FlowSetpoint";
     MQTT_COMMAND_ZONE2_NOMODE_SETPOINT = MQTT_COMMAND_ZONE2 + "/ThermostatSetpoint";
     MQTT_COMMAND_ZONE2_HEAT_PROHIBIT = MQTT_COMMAND_ZONE2 + "/ProhibitHeating";
     MQTT_COMMAND_ZONE2_COOL_PROHIBIT = MQTT_COMMAND_ZONE2 + "/ProhibitCooling";
     MQTT_COMMAND_ZONE2_HEATINGMODE = MQTT_COMMAND_ZONE2 + "/HeatingMode";
+    MQTT_COMMAND_ZONE2_CLIMATEMODE = MQTT_COMMAND_ZONE2 + "/ClimateMode";
 
     MQTT_COMMAND_HOTWATER_MODE = MQTT_COMMAND_HOTWATER + "/Mode";
     MQTT_COMMAND_HOTWATER_SETPOINT = MQTT_COMMAND_HOTWATER + "/Setpoint";
@@ -469,12 +479,14 @@ void readSettingsFromConfig() {
     MQTTCommandZone1ProhibitHeating = MQTT_COMMAND_ZONE1_HEAT_PROHIBIT;
     MQTTCommandZone1ProhibitCooling = MQTT_COMMAND_ZONE1_COOL_PROHIBIT;
     MQTTCommandZone1HeatingMode = MQTT_COMMAND_ZONE1_HEATINGMODE;
+    MQTTCommandZone1ClimateMode = MQTT_COMMAND_ZONE1_CLIMATEMODE;
 
     MQTTCommandZone2FlowSetpoint = MQTT_COMMAND_ZONE2_FLOW_SETPOINT;
     MQTTCommandZone2NoModeSetpoint = MQTT_COMMAND_ZONE2_NOMODE_SETPOINT;
     MQTTCommandZone2ProhibitHeating = MQTT_COMMAND_ZONE2_HEAT_PROHIBIT;
     MQTTCommandZone2ProhibitCooling = MQTT_COMMAND_ZONE2_COOL_PROHIBIT;
     MQTTCommandZone2HeatingMode = MQTT_COMMAND_ZONE2_HEATINGMODE;
+    MQTTCommandZone2ClimateMode = MQTT_COMMAND_ZONE2_CLIMATEMODE;
 
     MQTTCommandHotwaterMode = MQTT_COMMAND_HOTWATER_MODE;
     MQTTCommandHotwaterSetpoint = MQTT_COMMAND_HOTWATER_SETPOINT;
@@ -658,7 +670,7 @@ void readSettingsFromConfig() {
     wifiManager.setConfigPortalBlocking(false);             // Non-Blocking portal
     wifiManager.setBreakAfterConfig(true);                  // Saves settings, even if WiFi Fails
     wifiManager.setSaveConfigCallback(saveConfigCallback);  // Set config save callback
-    wifiManager.setAPClientCheck(true);                     // Avoid timeout if client connected to softap
+    wifiManager.setAPClientCheck(false);                    // Time out 10 min after the portal page was last used. A device that has only joined the AP does not keep it open
     wifiManager.setWebServerCallback(bindServerCallback);   // Callback for the webhook route
     wifiManager.setConnectTimeout(15);                      // Set WiFi Connection Timeout
 
@@ -788,8 +800,8 @@ void readSettingsFromConfig() {
           Config["modes"][0] = "heat";
           Config["modes"][1] = "cool";
           Config["modes"][2] = "off";
-          Config["mode_cmd_tpl"] = String(MQTT_CLIMATE_MODE[0]);
-          Config["mode_cmd_t"] = BASETOPIC + String(MQTT_TOPIC[9]);
+          // Written out rather than an MQTT_TOPIC index: an index moved by new topics sent this command to /Status/Configuration (#97)
+          Config["mode_cmd_t"] = BASETOPIC + String((i == 107 || i == 109) ? "/Command/Zone1/ClimateMode" : "/Command/Zone2/ClimateMode");
         }
 
         MQTT_DISCOVERY_TOPIC = String(MQTT_DISCOVERY_TOPICS[1]);
@@ -1251,11 +1263,13 @@ void readSettingsFromConfig() {
     MQTTClient1.subscribe(MQTTCommandZone1ProhibitHeating.c_str());
     MQTTClient1.subscribe(MQTTCommandZone1ProhibitCooling.c_str());
     MQTTClient1.subscribe(MQTTCommandZone1HeatingMode.c_str());
+    MQTTClient1.subscribe(MQTTCommandZone1ClimateMode.c_str());
     MQTTClient1.subscribe(MQTTCommandZone2FlowSetpoint.c_str());
     MQTTClient1.subscribe(MQTTCommandZone2NoModeSetpoint.c_str());
     MQTTClient1.subscribe(MQTTCommandZone2ProhibitHeating.c_str());
     MQTTClient1.subscribe(MQTTCommandZone2ProhibitCooling.c_str());
     MQTTClient1.subscribe(MQTTCommandZone2HeatingMode.c_str());
+    MQTTClient1.subscribe(MQTTCommandZone2ClimateMode.c_str());
     MQTTClient1.subscribe(MQTTCommandHotwaterMode.c_str());
     MQTTClient1.subscribe(MQTTCommandHotwaterSetpoint.c_str());
     MQTTClient1.subscribe(MQTTCommandHotwaterBoost.c_str());
@@ -1370,13 +1384,15 @@ void readSettingsFromConfig() {
   void handleMQTTState() {
     if (!MQTTClient1.connected()) {
 #ifdef ARDUINO_M5STACK_ATOMS3                      // Define the M5Stack LED
-      if (!wifiManager.getConfigPortalActive()) {  // Not got config portal open, change to orange:
-        myLED.setPixel(0, L_ORANGE, 1);            // set the LED colour and show it
+      if (!wifiManager.getConfigPortalActive() && WiFi.status() == WL_CONNECTED) {  // Not got config portal open, change to orange. Without WiFi it stays red
+        myLED.setPixel(0, L_ORANGE, 1);                                             // set the LED colour and show it
       }
 #endif
-#ifdef ESP8266                          // Define the Witty ESP8266 Ports
-      analogWrite(Green_RGB_LED, 30);   // Green LED on, 25% brightness
-      digitalWrite(Red_RGB_LED, HIGH);  // Add the Red LED to the Green LED = Orange
+#ifdef ESP8266                                                                      // Define the Witty ESP8266 Ports
+      if (!wifiManager.getConfigPortalActive() && WiFi.status() == WL_CONNECTED) {  // Without WiFi it stays red
+        analogWrite(Green_RGB_LED, 30);                                             // Green LED on, 25% brightness
+        digitalWrite(Red_RGB_LED, HIGH);                                            // Add the Red LED to the Green LED = Orange
+      }
 #endif
       MQTTReconnect();
       delay(10);
@@ -1415,12 +1431,14 @@ void readSettingsFromConfig() {
     MQTT_2_COMMAND_ZONE1_HEAT_PROHIBIT = MQTT_2_COMMAND_ZONE1 + "/ProhibitHeating";
     MQTT_2_COMMAND_ZONE1_COOL_PROHIBIT = MQTT_2_COMMAND_ZONE1 + "/ProhibitCooling";
     MQTT_2_COMMAND_ZONE1_HEATINGMODE = MQTT_2_COMMAND_ZONE1 + "/HeatingMode";
+    MQTT_2_COMMAND_ZONE1_CLIMATEMODE = MQTT_2_COMMAND_ZONE1 + "/ClimateMode";
 
     MQTT_2_COMMAND_ZONE2_FLOW_SETPOINT = MQTT_2_COMMAND_ZONE2 + "/FlowSetpoint";
     MQTT_2_COMMAND_ZONE2_NOMODE_SETPOINT = MQTT_2_COMMAND_ZONE2 + "/ThermostatSetpoint";
     MQTT_2_COMMAND_ZONE2_HEAT_PROHIBIT = MQTT_2_COMMAND_ZONE2 + "/ProhibitHeating";
     MQTT_2_COMMAND_ZONE2_COOL_PROHIBIT = MQTT_2_COMMAND_ZONE2 + "/ProhibitCooling";
     MQTT_2_COMMAND_ZONE2_HEATINGMODE = MQTT_2_COMMAND_ZONE2 + "/HeatingMode";
+    MQTT_2_COMMAND_ZONE2_CLIMATEMODE = MQTT_2_COMMAND_ZONE2 + "/ClimateMode";
 
     MQTT_2_COMMAND_HOTWATER_MODE = MQTT_2_COMMAND_HOTWATER + "/Mode";
     MQTT_2_COMMAND_HOTWATER_SETPOINT = MQTT_2_COMMAND_HOTWATER + "/Setpoint";
@@ -1444,12 +1462,14 @@ void readSettingsFromConfig() {
     MQTTCommand2Zone1ProhibitHeating = MQTT_2_COMMAND_ZONE1_HEAT_PROHIBIT;
     MQTTCommand2Zone1ProhibitCooling = MQTT_2_COMMAND_ZONE1_COOL_PROHIBIT;
     MQTTCommand2Zone1HeatingMode = MQTT_2_COMMAND_ZONE1_HEATINGMODE;
+    MQTTCommand2Zone1ClimateMode = MQTT_2_COMMAND_ZONE1_CLIMATEMODE;
 
     MQTTCommand2Zone2FlowSetpoint = MQTT_2_COMMAND_ZONE2_FLOW_SETPOINT;
     MQTTCommand2Zone2NoModeSetpoint = MQTT_2_COMMAND_ZONE2_NOMODE_SETPOINT;
     MQTTCommand2Zone2ProhibitHeating = MQTT_2_COMMAND_ZONE2_HEAT_PROHIBIT;
     MQTTCommand2Zone2ProhibitCooling = MQTT_2_COMMAND_ZONE2_COOL_PROHIBIT;
     MQTTCommand2Zone2HeatingMode = MQTT_2_COMMAND_ZONE2_HEATINGMODE;
+    MQTTCommand2Zone2ClimateMode = MQTT_2_COMMAND_ZONE2_CLIMATEMODE;
 
     MQTTCommand2HotwaterMode = MQTT_2_COMMAND_HOTWATER_MODE;
     MQTTCommand2HotwaterSetpoint = MQTT_2_COMMAND_HOTWATER_SETPOINT;
@@ -1494,11 +1514,13 @@ void readSettingsFromConfig() {
     MQTTClient2.subscribe(MQTTCommand2Zone1ProhibitHeating.c_str());
     MQTTClient2.subscribe(MQTTCommand2Zone1ProhibitCooling.c_str());
     MQTTClient2.subscribe(MQTTCommand2Zone1HeatingMode.c_str());
+    MQTTClient2.subscribe(MQTTCommand2Zone1ClimateMode.c_str());
     MQTTClient2.subscribe(MQTTCommand2Zone2FlowSetpoint.c_str());
     MQTTClient2.subscribe(MQTTCommand2Zone2NoModeSetpoint.c_str());
     MQTTClient2.subscribe(MQTTCommand2Zone2ProhibitHeating.c_str());
     MQTTClient2.subscribe(MQTTCommand2Zone2ProhibitCooling.c_str());
     MQTTClient2.subscribe(MQTTCommand2Zone2HeatingMode.c_str());
+    MQTTClient2.subscribe(MQTTCommand2Zone2ClimateMode.c_str());
     MQTTClient2.subscribe(MQTTCommand2SystemHolidayMode.c_str());
     MQTTClient2.subscribe(MQTTCommand2HotwaterMode.c_str());
     MQTTClient2.subscribe(MQTTCommand2HotwaterSetpoint.c_str());

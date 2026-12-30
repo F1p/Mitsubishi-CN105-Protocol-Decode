@@ -236,12 +236,22 @@ uint8_t AC::Lastmsbetweenmsg(void) {
 
 
 
-void AC::SetTempSetpoint(float setting, bool floatMode) {
+// Whole degree setpoint as the legacy index (0 = 31C .. 15 = 16C), rounded and limited to the 16-31C it can carry
+int AC::LegacySetpointIndex(float setting) {
+  int whole = constrain((int)lroundf(setting), 16, 31);
+  return lookupByteMapIndex(TEMP_MAP, 16, whole);
+}
 
-  if (floatMode && setting >= 16) {
-    ACDECODER::EncodeSetpoint(lookupByteMapIndex(TEMP_MAP, 16, setting), floatMode);
-  } else {  // Also anything below 16C (Heat mode down to 10C): the legacy index above only covers 16-31C
-    ACDECODER::EncodeSetpoint((setting * 2) + 128, false);
+
+// halfDegree: the unit has reported the half degree setpoint encoding (Status.tempMode).
+// Older units (e.g. MSZ-GE71VA) only read the legacy index in Payload[5]. If they are sent the half degree value in Payload[14],
+// Payload[5] is left at 0, which they read as 31C.
+void AC::SetTempSetpoint(float setting, bool halfDegree) {
+
+  if (halfDegree && (setting < 16 || setting != floorf(setting))) {  // Below 16C (Heat mode down to 10C) or a half degree: the legacy index cannot carry it
+    ACDECODER::EncodeSetpoint((uint8_t)(lroundf(setting * 2) + 128), false);
+  } else {
+    ACDECODER::EncodeSetpoint(LegacySetpointIndex(setting), true);
   }
 
 

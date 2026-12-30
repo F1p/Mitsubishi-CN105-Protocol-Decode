@@ -35,6 +35,7 @@ public:
   void GetFTCVersion(void);
   void SetHotWaterSetpoint(float Target);
   void SetHeatingControlMode(uint8_t Mode, uint8_t Zone);
+  void SetHeatingControlModes(uint8_t ModeZ1, uint8_t ModeZ2);
   void SetSystemPowerMode(uint8_t OnOff);
   void WriteMELCloudCMD(uint8_t cmd);
   void WriteServiceCodeCMD(int cmd);

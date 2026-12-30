@@ -440,7 +440,7 @@ void ACDECODER::EncodeSetMode(uint8_t setting) {
   TxMessage.Payload[4] = setting;
 }
 
-void ACDECODER::EncodeSetpoint(uint8_t setting, bool floatMode) {
+void ACDECODER::EncodeSetpoint(uint8_t setting, bool legacyIndex) {
   // Sample Data
   // fc, 41, 01, 30, 10, 01, 04, __, __, __, 02, __, __, __, __, __, __, __, __, __, __, 77,  // 29C
   // [MEL > Bridge] fc, 41, 01, 30, 10, 01, 04, 00, 00, 00, 0e, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 6b, CS OK  // 17C
@@ -450,10 +450,10 @@ void ACDECODER::EncodeSetpoint(uint8_t setting, bool floatMode) {
   PayloadWipe();
   TxMessage.Payload[0] = 0x01;
   TxMessage.Payload[1] = 0x04;  // Temp
-  if (floatMode) {
-    TxMessage.Payload[5] = setting;
+  if (legacyIndex) {
+    TxMessage.Payload[5] = setting;  // 0 = 31C .. 15 = 16C
   } else {
-    TxMessage.Payload[14] = (int)setting;
+    TxMessage.Payload[14] = setting;  // (C * 2) + 128
   }
 }
 

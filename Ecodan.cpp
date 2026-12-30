@@ -411,6 +411,16 @@ void ECODAN::SetHeatingControlMode(uint8_t Mode, uint8_t Zone) {
 }
 
 
+void ECODAN::SetHeatingControlModes(uint8_t ModeZ1, uint8_t ModeZ2) {
+  ECODANDECODER::EncodeControlModes(ModeZ1, ModeZ2);
+  if (cmd_queue_length < 10) {
+    cmd_queue_length++;
+    ECODANDECODER::TransfertoBuffer(SET_REQUEST, cmd_queue_length);
+    printTransferMsg(cmd_queue_length);
+  }
+}
+
+
 void ECODAN::SetSystemPowerMode(uint8_t OnOff) {
   ECODANDECODER::EncodePower(OnOff);
   if (cmd_queue_length < 10) {

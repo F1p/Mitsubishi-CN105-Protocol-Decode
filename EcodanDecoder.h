@@ -264,6 +264,7 @@ typedef struct _EcodanStatus {
   uint8_t ActuatorState1, ActuatorState2; 
   bool Contactor52C;
   char OutdoorFirmware[6];
+  uint32_t ServiceCodesAnswered;  // One bit per service code (0-31) that has returned a value. Some units (FTC4, small SUZ) never answer some or all of them
 
   //From Message 0xc9
   uint8_t FTCVersion, RefrigerantType;
@@ -286,6 +287,7 @@ public:
   uint8_t PrepareTxCommand(uint8_t *Buffer);
   void EncodePower(uint8_t Power);
   void EncodeControlMode(uint8_t ControlMode, uint8_t Zone);
+  void EncodeControlModes(uint8_t ControlModeZ1, uint8_t ControlModeZ2);
   void EncodeDHWMode(uint8_t HotWaterMode);
   void EncodeDHWSetpoint(float HotWaterSetpoint);
   void EncodeRoomThermostat(float Setpoint, uint8_t ControlMode, uint8_t Zone);

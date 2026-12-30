@@ -474,7 +474,7 @@ The setpoint is handed back when the compressor stops, the same as for heating.
 
 #### 3. DHW flow following
 
-While hot water is being heated the flow temperature rises far above the heating setpoint. When the FTC switched back to space heating, the flow would be more than 2.0C above the setpoint and the outdoor unit would stop. To prevent this, every **30 seconds** during hot water the bridge sets the Zone 1 flow setpoint to the actual flow temperature.
+While hot water is being heated the flow temperature rises far above the heating setpoint. When the FTC switched back to space heating, the flow would be more than 2.0C above the setpoint and the outdoor unit would stop. To prevent this, every **30 seconds** during hot water the bridge sets the Zone 1 flow setpoint to the actual flow temperature. With a Mixing Tank (SW2-6) on a single zone system this is the Zone 1 flow temperature (THW6), as that is what the FTC compares with the setpoint, so the setpoint does not rise to the hot water flow temperature.
 
 Needs Zone 1 in Heating Flow mode and the Onboard Compensation Curve active for Zone 1 or Zone 2.
 
@@ -510,7 +510,7 @@ A fixedlockoutduration above 0 replaces this. When the time is up, or Short Cycl
 | Anti-stop following (heating) | On | Not needed (if active, its value is the starting point) | Compressor running, Zone 1 in Heating Flow mode |
 | Floor-aware following | On | Not needed | floor_allowance > max_flow_overshoot, floor learned for the current outdoor temperature |
 | Anti-stop following (cooling) | On | Not needed | Compressor running, Zone 1 in Cooling Flow mode |
-| DHW flow following | On | Zone 1 or Zone 2 active | Zone 1 in Heating Flow mode, hot water heating |
+| DHW flow following | On | Zone 1 active | Zone 1 in Heating Flow mode, hot water heating |
 | Post DHW letdown | On | Zone 1 active | Zone 1 in Heating Flow mode, DHW flow following ran |
 | Short cycle lockout | On to take action | Not needed | Two compressor gaps adding up to under 20 minutes |
 
