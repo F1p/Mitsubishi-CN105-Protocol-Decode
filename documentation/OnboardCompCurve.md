@@ -400,14 +400,14 @@ You can send any one of these on its own, for example `{"fixedlockoutduration": 
 
 **Starting point.** Following starts from the flow setpoint the Compensation Curve has calculated for Zone 1 (or the setpoint you entered, if the curve is not active). If the setpoint is already above the curve when following starts, that is used instead. While following, the starting point moves **up** if the curve rises, but never down.
 
-**Raising and lowering the setpoint.** The bridge aims to hold the flow setpoint **1.0C below the actual flow temperature**. Logged data showed the FTC increases the compressor frequency far more often when the flow is at or below the setpoint (30+ times an hour) than when it is 1.0C above it (under once an hour), so this keeps the compressor at a low, steady frequency as well as avoiding the 2.0C stop.
+**Raising and lowering the setpoint.** The bridge aims to hold the flow setpoint **0.7C below the actual flow temperature**. Logged data showed the FTC increases the compressor frequency far more often when the flow is at or below the setpoint (30+ times an hour) than when it is above it (around once an hour), so this keeps the compressor at a low, steady frequency as well as avoiding the 2.0C stop. A month of data from one unit also showed the FTC stopping the outdoor unit well inside the 2.0C limit: almost never with the flow less than 1.0C above the setpoint, about once every 3 hours at 1.0C, and more than once an hour at 1.5C.
 
 | Flow temperature minus flow setpoint | Action |
 |--------|---------|
-| More than 0.5C, and the flow is rising fast (1.0C in one reading, or a second 0.5C step within 10 seconds) | **Jump**: setpoint = flow + 3.0C, limited to the ceiling |
-| 1.5C or more (getting close to the 2.0C stop) | **Raise**: setpoint = flow - 1.0C |
-| Between 0.5C and 1.5C | **Hold**, no change |
-| 0.5C or less, on **two reads in a row**, and the setpoint is above the starting point | **Lower**: setpoint = flow - 1.0C |
+| More than 0.2C, and the flow is rising fast (1.0C in one reading, or a second 0.5C step within 10 seconds) | **Jump**: setpoint = flow + 3.0C, limited to the ceiling |
+| 1.2C or more | **Raise**: setpoint = flow - 0.7C |
+| Between 0.2C and 1.2C | **Hold**, no change |
+| 0.2C or less, on **two reads in a row**, and the setpoint is above the starting point | **Lower**: setpoint = flow - 0.7C |
 
 * The new setpoint is an absolute value, so it can move more than 0.5C in one write
 * The flow can rise fast just after the compressor starts, or if the water flow rate drops. It can then pass the 2.0C limit within seconds, which is too quick to follow in steps. The setpoint comes back down in the normal way afterwards
@@ -474,7 +474,7 @@ The setpoint is handed back when the compressor stops, the same as for heating.
 
 #### 3. DHW flow following
 
-While hot water is being heated the flow temperature rises far above the heating setpoint. When the FTC switched back to space heating, the flow would be more than 2.0C above the setpoint and the outdoor unit would stop. To prevent this, every **30 seconds** during hot water the bridge sets the Zone 1 flow setpoint to the actual flow temperature. With a Mixing Tank (SW2-6) on a single zone system this is the Zone 1 flow temperature (THW6), as that is what the FTC compares with the setpoint, so the setpoint does not rise to the hot water flow temperature.
+While hot water is being heated the flow temperature rises far above the heating setpoint. When the FTC switched back to space heating, the flow would be more than 2.0C above the setpoint and the outdoor unit would stop. To prevent this, every **30 seconds** during hot water the bridge sets the Zone 1 flow setpoint to the actual flow temperature. With a Mixing Tank (SW2-6) on a single zone system this is the Zone 1 flow temperature (THW6), as that is what the FTC compares with the setpoint, so the setpoint does not rise to the hot water flow temperature. It pauses during a defrost.
 
 Needs Zone 1 in Heating Flow mode and the Onboard Compensation Curve active for Zone 1 or Zone 2.
 
@@ -524,6 +524,7 @@ The Home Assistant **Short Cycle Protection State** sensor shows what is running
 | Short Cycle Lockout Active | Space heating and cooling are prohibited |
 | Post DHW Flow Temperature Letdown Active | Setpoint held 0.5C below the flow after hot water |
 | DHW Flow Temperature Following Active | Setpoint following the flow during hot water |
+| Curve Flow Temperature Letdown Active (+1.5C) | The curve has dropped and the setpoint is following the flow down to it |
 | Anti-Stop Flow Temperature Following Active (+1.5C) | The setpoint is this far above its starting point. `, at floor` is added when the floor ceiling applies |
 | Inactive | Short Cycle Protection is on, nothing is running |
 | Disabled | Short Cycle Protection is off |

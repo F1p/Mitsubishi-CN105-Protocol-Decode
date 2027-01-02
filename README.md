@@ -13,7 +13,9 @@ Pre-Compiled software is for offical hardware:
 
  - [Generation 2 WiFi ESP32 ebay sold hardware (with or without MELCloud port)](https://www.ebay.co.uk/itm/327324402794)
  - [ESP32 Ethernet ebay sold hardware](https://www.ebay.co.uk/itm/326373657740?var=515493740625)
-- [Generation 1 WiFi ESP8266 ebay sold hardware (No longer available)](https://www.ebay.co.uk/itm/325967595655)
+- [Generation 1 WiFi ESP8266 ebay sold hardware (No longer available)](https://www.ebay.co.uk/itm/325967595655) - **deprecated**, see below
+
+⚠️ January 2027: ESP8266 hardware (Generation 1 and Wemos D1 Mini) is **deprecated** from 1 January 2027. The last pre-compiled firmware for Generation 1 is v7.1.4, and new versions are built for ESP32 hardware only.
 
 
 You can bring your own hardware, compile in Arduino or flash the same hardware above with pre-compiled files Or buy directly!

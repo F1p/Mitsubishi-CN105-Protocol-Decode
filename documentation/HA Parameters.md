@@ -8,8 +8,8 @@
 |  Short Cycle Protection | On/Off | Turns on anti-stop flow temperature following (including floor-aware following), hot water flow following, the post hot water letdown and the short cycle lockout described in [Short Cycle Protection (Active Control)](#short-cycle-protection-active-control). Off by default, the setting is saved and survives a restart. Air to Water only |
 |  Glycol Strength | 0%/10%/15%/20%/25%/30%  | The heat coefficient of water varies with the strength of glycol used, the sensor "Computed Heat Output" will use this variable to determine the coefficient of water to be used (specific heat of 4.18, 4.12, 4.10, 4.07, 3.98 and 3.90 kJ/kg·K respectively)  |
 |  Outdoor Unit Size (kW) | 4.0, 5.0, 6.0, 7.5, 8.0, 8.5, 10.0, 11.2, 12.0, 14.0, 23.0  | The Computed Input Power varies depending on the outdoor unit size, to determine a suitable multiplier this value is used. The bridge also reads the outdoor unit's capacity code (service code 70) and corrects this value automatically if it does not fit the detected unit |
-|  Zone Operation Mode | Heating Temperature (Heating Auto Adapt), Heating Flow (Heating Fixed Flow), Heating Compensation (Heating Weather Compensation), Cooling Temperature (Cooling Auto Adapt), Cooling Flow (Cooling Fixed Flow), Cooling Compensation (Cooling Weather Compensation), Dry Up  | Some configurations require Zone1 & Zone2 to be fixed to the same control mode, Zone2 may not be possible to modify if this is your case |
-|  Server Control Mode | On/Off  | Server Control Mode is required to control the Prohibits over this protocol, entering Server Control Mode will ignore any schedules for prohibits in the FTC. A globe symbol appears on your Main controller |
+|  Zone Operation Mode | Heating Temperature (Heating Auto Adapt), Heating Flow (Heating Fixed Flow), Heating Compensation (Heating Weather Compensation), Cooling Temperature (Cooling Auto Adapt), Cooling Flow (Cooling Fixed Flow), Cool Compensation (Cooling Weather Compensation), Dry Up  | Some configurations require Zone1 & Zone2 to be fixed to the same control mode, Zone2 may not be possible to modify if this is your case |
+|  Server Control Mode | On/Off  | Server Control Mode is required to control the Prohibits over this protocol, entering Server Control Mode will ignore any schedules for prohibits in the FTC. A globe symbol appears on your Main controller. **Failsafe:** if neither MQTT broker has been connected for 5 minutes (the broker or the network is down; Home Assistant stopping on its own is not detected while the broker stays up), the bridge leaves Server Control Mode so the FTC goes back to its own schedules, and does not put it back when MQTT returns: turn it on again from Home Assistant. A Short Cycle Protection lockout in progress finishes first, and a DHW Boost in progress is ended. SCMFailsafe in the WiFiStatus topic shows Tripped until Server Control Mode is next set from Home Assistant (it is not kept over a restart) |
 |  Prohibit DHW, Prohibit Zone 1 Heating, Prohibit Zone 1 Cooling, Prohibit Zone 2 Heating, Prohibit Zone 2 Cooling | On/Off | Stops the FTC running that function while on. These can only be changed while Server Control Mode is on. The Short Cycle Protection lockout uses the zone prohibits |
 |  System Power | On/Standby | Puts the FTC into or out of standby |
 |  Heat/Cool Compressor Limit | 0-100% in 10% steps | Limits the outdoor unit's compressor to a percentage of its full capacity: 100% is no limit and 0% stops the compressor. Only available on an FTC6 or higher while the System Operation Mode is Heating or Cooling, otherwise the entity shows as unavailable. See [Compressor Capacity Limit](#compressor-capacity-limit) |
@@ -91,14 +91,14 @@ data:
 
 **Starting point.** Following starts from the flow setpoint the Onboard Compensation Curve has calculated for Zone 1 (or the setpoint you entered, if the curve is not active). If the setpoint is already above the curve when following starts, that is used instead. While following, the starting point moves **up** if the curve rises, but never down.
 
-**Raising and lowering the setpoint.** The bridge aims to hold the flow setpoint **1.0C below the actual flow temperature**. Logged data showed the FTC increases the compressor frequency far more often when the flow is at or below the setpoint (30+ times an hour) than when it is 1.0C above it (under once an hour), so this keeps the compressor at a low, steady frequency as well as avoiding the 2.0C stop.
+**Raising and lowering the setpoint.** The bridge aims to hold the flow setpoint **0.7C below the actual flow temperature**. Logged data showed the FTC increases the compressor frequency far more often when the flow is at or below the setpoint (30+ times an hour) than when it is above it (around once an hour), so this keeps the compressor at a low, steady frequency as well as avoiding the 2.0C stop. A month of data from one unit also showed the FTC stopping the outdoor unit well inside the 2.0C limit: almost never with the flow less than 1.0C above the setpoint, about once every 3 hours at 1.0C, and more than once an hour at 1.5C.
 
 | Flow temperature minus flow setpoint | Action |
 |-------|------------------|
-| More than 0.5C, and the flow is rising fast (1.0C in one reading, or a second 0.5C step within 10 seconds) | **Jump**: setpoint = flow + 3.0C, limited to the ceiling |
-| 1.5C or more (getting close to the 2.0C stop) | **Raise**: setpoint = flow - 1.0C |
-| Between 0.5C and 1.5C | **Hold**, no change |
-| 0.5C or less, on **two reads in a row**, and the setpoint is above the starting point | **Lower**: setpoint = flow - 1.0C |
+| More than 0.2C, and the flow is rising fast (1.0C in one reading, or a second 0.5C step within 10 seconds) | **Jump**: setpoint = flow + 3.0C, limited to the ceiling |
+| 1.2C or more | **Raise**: setpoint = flow - 0.7C |
+| Between 0.2C and 1.2C | **Hold**, no change |
+| 0.2C or less, on **two reads in a row**, and the setpoint is above the starting point | **Lower**: setpoint = flow - 0.7C |
 
 * The new setpoint is an absolute value, so it can move more than 0.5C in one write
 * The flow can rise fast just after the compressor starts, or if the water flow rate drops. It can then pass the 2.0C limit within seconds, which is too quick to follow in steps. The setpoint comes back down in the normal way afterwards
@@ -155,7 +155,7 @@ The setpoint is handed back when the compressor stops, the same as for heating.
 
 ## 3. DHW flow following
 
-While hot water is being heated the flow temperature rises far above the heating setpoint. When the FTC switched back to space heating, the flow would be more than 2.0C above the setpoint and the outdoor unit would stop. To prevent this, every **30 seconds** during hot water the bridge sets the Zone 1 flow setpoint to the actual flow temperature.
+While hot water is being heated the flow temperature rises far above the heating setpoint. When the FTC switched back to space heating, the flow would be more than 2.0C above the setpoint and the outdoor unit would stop. To prevent this, every **30 seconds** during hot water the bridge sets the Zone 1 flow setpoint to the actual flow temperature. It pauses during a defrost.
 
 This only happens when Zone 1 is in Heating Flow mode and the Onboard Compensation Curve is active for Zone 1 or Zone 2.
 
@@ -166,6 +166,17 @@ After hot water the flow temperature falls slowly, at a rate that depends on you
 The bridge hands control back to the Onboard Compensation Curve as soon as the flow is within 0.5C of the curve's flow setpoint (straight away if it already is when hot water ends), or after **15 minutes** at most. If hot water starts again, DHW flow following takes over again.
 
 The letdown only starts if DHW flow following was running during that hot water run, so a very short run (under 30 seconds) does not start it. It needs Zone 1 in Heating Flow mode and the Onboard Compensation Curve active for Zone 1. If only Zone 2's curve is active, control is handed straight back to the compensation curve when hot water ends.
+
+## Curve letdown
+
+When the Onboard Compensation Curve drops (the end of a boost, a night setback, a change of offset) while the flow is still warm, writing the new value straight away can leave the flow more than 2.0C above it, and the FTC stops the outdoor unit. Instead, the bridge drops the setpoint in one step to **0.7C below** the actual flow, then follows the flow down in steps. In logged data that gap slowed the compressor as well as a larger one, with far fewer stops.
+
+* **Starts** when the curve drops by 0.5C or more and the flow is more than 0.7C above the new value. Smaller changes are written straight away, as before
+* **Finishes** when the flow is within 0.7C of the curve
+* **Hands over to normal following** if the flow has not fallen another 0.5C in 20 minutes, or after 60 minutes. This is expected where the compressor is already at its minimum output. If the setpoint is then above the curve + Max Flow Overshoot it is lowered to that value, and the FTC may stop the outdoor unit
+* If the outdoor unit stops within 90 seconds of a letdown write twice, 0.5C is used in place of 0.7C until the bridge restarts
+
+It needs Short Cycle Protection on, Zone 1 in Heating Flow mode and the Onboard Compensation Curve active for Zone 1. If anti-stop flow following is already running when the curve drops, that carries on first and the letdown starts when it ends.
 
 ## 5. Short cycle lockout
 
@@ -215,6 +226,7 @@ The **Short Cycle Protection State** sensor shows one of the following. If more 
 | Short Cycle Lockout Active | Space heating and cooling are prohibited while the lockout runs |
 | Post DHW Flow Temperature Letdown Active | The flow setpoint is being held 0.5C below the flow after hot water |
 | DHW Flow Temperature Following Active | The flow setpoint is following the flow temperature during hot water |
+| Curve Flow Temperature Letdown Active (+1.5C) | The curve has dropped and the setpoint is following the flow down to it. The figure is how far it still is above the curve |
 | Anti-Stop Flow Temperature Following Active (+1.5C) | The setpoint is currently this far above its starting point. `, at floor` is added when the floor ceiling applies |
 | Inactive | Short Cycle Protection is on, nothing is running |
 | Disabled | Short Cycle Protection is off |
@@ -252,6 +264,7 @@ The FTC holds the limit in its RAM, and only applies it while its System Operati
 | Heating or Cooling | The limit you set |
 | Off (idle) | 100%. The limit you set is still held, and applies when the compressor next runs Heating or Cooling |
 | Heating hot water | The FTC's own limit overrides yours, for example 70% for Eco hot water |
+| Defrosting | The FTC's own limit overrides yours: 100% during the defrost, then about 70% for around 10 minutes afterwards. It then goes back to the limit you set |
 
 Neither the FTC nor the bridge saves the limit. It is lost if the FTC loses power, but restarting the bridge does not change it.
 
@@ -260,7 +273,7 @@ The limit stays in place until you change it, so an automation that sets a limit
 
 In Home Assistant, type the value into the **Heat/Cool Compressor Limit** entity. It is an entry box rather than a slider, so a stray drag cannot stop the compressor. The entity is only available while the System Operation Mode is Heating or Cooling (and the bridge is online), because at other times the FTC reports 100% or its own hot water limit rather than yours. To change the limit at other times, for example to set it ahead of time or remove it during hot water, use MQTT.
 
-Over MQTT, send the value as a number to `<base topic>/Command/System/CompCapLimit`. This works in any mode. On an FTC older than FTC6 the value is ignored, and `Compressor Capacity Limit rejected` is shown in the bridge's debug log.
+Over MQTT, send the value as a number to `<base topic>/Command/System/CompCapLimit`. This works in any mode from firmware v7.1.7 (v7.1.5 and v7.1.6 ignored it unless the System Operation Mode was Heating or Cooling). On an FTC older than FTC6 the value is ignored, and `Compressor Capacity Limit rejected` is shown in the bridge's debug log.
 
 | Value sent | Limit applied |
 |-------|------------------|
@@ -282,7 +295,7 @@ data:
 ```
 
 ## Reading the limit
-`CompressorLimit` (in %, 100 = no limit) on the topic `<base topic>/Status/System` is the limit the FTC is applying right now, as in the table above. So it reads 100% while the FTC is idle, even when a lower limit is held. The Home Assistant entity shows the same value while it is available. After a change the new value shows straight away, then the value read back from the FTC at the next full read.
+`CompressorLimit` (in %, 100 = no limit) on the topic `<base topic>/Status/System` is the limit the FTC is applying right now, as in the table above. So it reads 100% while the FTC is idle, even when a lower limit is held, and changes by itself during and after a defrost. Your limit is not lost, so there is no need to send it again. The Home Assistant entity shows the same value while it is available. After a change the new value shows straight away, then the value read back from the FTC at the next full read.
 
 On the CN105 protocol the limit is byte 13 of the 0x34 set command, see [Protocol](Protocol.md).
 

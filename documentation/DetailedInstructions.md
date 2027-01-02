@@ -60,7 +60,8 @@ When not connected to WiFi the LED on the unit will display Red (or Blue while i
 
 If the connection is lost the unit recovers by itself:
 - No WiFi for 5 minutes: it restarts. If the WiFi is still down it opens the setup access point and keeps trying the saved WiFi every minute
-- WiFi connected but no MQTT for 5 minutes: it reconnects the WiFi, and again every 15 minutes
+- WiFi connected but no MQTT for 3 minutes: it reconnects the WiFi, and again every 15 minutes
+- No MQTT for 5 minutes, for any reason: it leaves Server Control Mode, so the heat pump goes back to its own schedules (see the Server Control Mode entry in [HA Parameters](./HA%20Parameters.md))
 - Still no MQTT after 60 minutes: it restarts once
 - A restart waits for a Short Cycle Protection lockout or DHW Boost to finish
 

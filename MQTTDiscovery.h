@@ -2272,7 +2272,7 @@ const char MQTT_SENSOR_UNITS[][7] PROGMEM = {
 const char MQTT_NUMBER_AVAIL_TEMPLATE[][98] PROGMEM = {
   "{{'online' if value_json.HeatingControlMode in ['Flow','Cool Flow'] else 'offline'}}",
   "{{'online' if value_json.Has2Zone is true and value_json.HasSimple2Zone is false else 'offline'}}",
-  "{{'online' if value_json.MELCloud_Status in ['Online','Offline'] else 'offline'}}",
+  "{{'online' if value_json.MELCloud_Status in ['Online','Offline','Connecting'] else 'offline'}}",
   "{{'online' if value_json.FTCVersion in ['FTC6','FTCx','FTC7','FTCy','FTC8'] else 'offline'}}",  // FTC6 or higher (FTCVersion > 2)
   "{{'online' if value_json.HeatingActive==1 or value_json.CoolingActive==1 else 'offline'}}"      // System Operation Mode is Heating (2) or Cooling (3), not overridden by defrost
 };

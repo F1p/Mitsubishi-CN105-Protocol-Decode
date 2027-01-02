@@ -88,7 +88,6 @@ uint8_t ACDECODER::BuildRxMessage(ACMessageStruct *Message, uint8_t c) {
   static uint8_t Buffer[COMMANDSIZE];
   static uint8_t BufferPos = 0;
   static uint8_t PayloadSize = 0;
-  uint8_t i;
 
   if (BufferPos < HEADERSIZE) {
     switch (BufferPos) {
@@ -552,19 +551,19 @@ void ACDECODER::PayloadWipe(void) {
 
 
 void ACDECODER::TransfertoBuffer(uint8_t msgtype, uint8_t bufferposition) {
-  BufferArray[bufferposition][0] = msgtype;
+  ACBufferArray[bufferposition][0] = msgtype;
   for (int i = 1; i < 17; i++) {
-    BufferArray[bufferposition][i] = TxMessage.Payload[i - 1];
+    ACBufferArray[bufferposition][i] = TxMessage.Payload[i - 1];
   }
 }
 
 uint8_t ACDECODER::ReturnNextCommandType(uint8_t bufferposition) {
-  return BufferArray[bufferposition][0];
+  return ACBufferArray[bufferposition][0];
 }
 
 void ACDECODER::EncodeNextCommand(uint8_t bufferposition) {
   for (int i = 1; i < 17; i++) {
-    TxMessage.Payload[i - 1] = BufferArray[bufferposition][i];
+    TxMessage.Payload[i - 1] = ACBufferArray[bufferposition][i];
   }
 }
 
@@ -596,7 +595,6 @@ uint8_t ACDECODER::PrepareTxCommand(uint8_t *Buffer) {
 uint8_t ACDECODER::PrepareCommand(ACMessageStruct *Message, uint8_t *Buffer) {
   uint8_t MessageChecksum;
   uint8_t MessageSize;
-  uint8_t i;
 
   Buffer[0] = Message->SyncByte;
   Buffer[1] = Message->PacketType;

@@ -181,8 +181,8 @@ String MQTTCommand2AC = MQTT_2_COMMAND_AC;
 
 
 
-char snprintbuffer[41] = "";
-char DeviceID[15] = "";
+char snprintbuffer[hostname_max_length] = "";  // Sized for the longest setting copied through it
+char DeviceID[deviceId_max_length] = "";
 const char ClientPrefixA2W[14] = "EcodanBridge-";  // Keep Static for A2W users updating from < v7 to prevent new device creation
 const char ClientPrefixA2A[14] = "MitsiBridge-";   // Add new for A2A
 char WiFiHostname[40] = "";
@@ -204,9 +204,66 @@ bool IsValidWebPassword(const String& pass) {
 }
 
 #if defined(ESP8266) || defined(ESP32)  // ESP32 or ESP8266 Compatiability
+
+#ifdef ESP32
+// True only if every byte of the file system partition is erased flash (0xFF), i.e. a new device that has never been formatted, so there is nothing to lose
+bool FileSystemIsBlank() {
+  const esp_partition_t* part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "spiffs");
+  if (part == nullptr) { return false; }
+  static uint32_t buf[256];
+  for (size_t offset = 0; offset < part->size; offset += sizeof(buf)) {
+    if (esp_partition_read(part, offset, buf, sizeof(buf)) != ESP_OK) { return false; }  // Can't be sure, so not blank
+    for (size_t i = 0; i < 256; i++) {
+      if (buf[i] != 0xFFFFFFFF) { return false; }
+    }
+  }
+  return true;
+}
+
+// Never formats a partition that holds data: a failed mount used to wipe all settings without any warning (LittleFS.begin("/storage") passed the text as
+// formatOnFail = true, it was never a path). The partition and mount point are the same as before, so existing settings are found after an OTA update
+bool MountFileSystem() {
+  if (LittleFS.begin(false)) { return true; }
+  if (FileSystemIsBlank()) {
+    DEBUG_PRINTLN(F("New device, preparing blank File System"));
+    return LittleFS.format() && LittleFS.begin(false);
+  }
+  for (int i = 0; i < 3; i++) {  // Holds data: may only be a brief read problem at power up. Nothing else tries again until the next restart
+    DEBUG_PRINTLN(F("File System mount failed, retrying"));
+    delay(500);
+    if (LittleFS.begin(false)) { return true; }
+  }
+  return false;
+}
+#endif
+
+// Device ID and base topics from the hardware ID, for when there are no saved settings to read
+void SetDeviceDefaults() {
+#ifdef ESP8266
+  snprintf(DeviceID, deviceId_max_length, (String(ESP.getChipId(), HEX)).c_str());
+#endif
+#ifdef ESP32
+  snprintf(DeviceID, deviceId_max_length, (String(ESP.getEfuseMac(), HEX)).c_str());
+#endif
+  strcpy(mqttSettings.deviceId, DeviceID);
+  strcpy(mqttSettings.baseTopic, "ASHP/");
+  strcat(mqttSettings.baseTopic, DeviceID);
+  strcpy(mqttSettings.baseTopic2, DeviceID);  // Base topic 2 defaults to deviceID
+
+  MQTT_BASETOPIC = mqttSettings.baseTopic;
+  MQTT_2_BASETOPIC = mqttSettings.baseTopic2;
+}
+
+// Echo the settings to the debug port (Telnet, no login) with the passwords hidden. Changes doc, so only call it once doc is finished with
+void PrintConfig(JsonDocument& doc) {
+  doc[mqttSettings.wm_mqtt_password_identifier] = "********";
+  doc[mqttSettings.wm_mqtt2_password_identifier] = "********";
+  doc[unitSettings.webpass_identifier] = "********";
+  serializeJson(doc, DEBUGPORT);
+  DEBUG_PRINTLN();
+}
+
 void readSettingsFromConfig() {
-  // Clean LittleFS for testing
-  //LittleFS.format();
 
   // Read configuration from LittleFS JSON
   DEBUG_PRINTLN(F("Mounting File System..."));
@@ -214,8 +271,9 @@ void readSettingsFromConfig() {
   if (LittleFS.begin()) {
 #endif
 #ifdef ESP32
-    if (LittleFS.begin("/storage")) {
+    if (MountFileSystem()) {
 #endif
+      FileSystemMounted = true;
       DEBUG_PRINTLN(F("Mounted File System"));
       if (LittleFS.exists("/config.json")) {
         //file exists, reading and loading
@@ -228,28 +286,25 @@ void readSettingsFromConfig() {
           if (error) {
             DEBUG_PRINT(F("Failed to read file: "));
             DEBUG_PRINTLN(error.c_str());
+            SetDeviceDefaults();  // Damaged file: not the 000000000000 placeholder. Not saved here, so the file is only replaced once a setting is changed
           } else {
-            // Web interface password: load it first, then mask it so it is not echoed to the debug port
-            if (doc.containsKey(unitSettings.webpass_identifier)) {
+            // Web interface password
+            if (!doc[unitSettings.webpass_identifier].isNull()) {
               const char* storedWebPass = doc[unitSettings.webpass_identifier];
               if (storedWebPass != nullptr && IsValidWebPassword(String(storedWebPass))) {
                 strcpy(unitSettings.WebPassword, storedWebPass);
               }
-              doc[unitSettings.webpass_identifier] = "********";
             } else {                    // For upgrading from earlier firmware, create the entry
               shouldSaveConfig = true;  // Save config after exit to update the file
             }
-            if (doc.containsKey(unitSettings.webauth_identifier)) {
+            if (!doc[unitSettings.webauth_identifier].isNull()) {
               unitSettings.WebAuthEnabled = doc[unitSettings.webauth_identifier].as<bool>();
             } else {                    // For upgrading from earlier firmware, create the entry (keeps the build default: login on for WiFi, off for Ethernet until a password is set)
               shouldSaveConfig = true;  // Save config after exit to update the file
             }
-            DEBUG_PRINTLN(F("Parsed JSON: "));
-            serializeJson(doc, DEBUGPORT);
-            DEBUG_PRINTLN();
 
             // Build in safety check, otherwise ESP will crash out and you can't get back in
-            if (doc.containsKey(mqttSettings.wm_device_id_identifier)) {
+            if (!doc[mqttSettings.wm_device_id_identifier].isNull()) {
               if ((strlen(doc[mqttSettings.wm_device_id_identifier]) > 0) && ((strlen(doc[mqttSettings.wm_device_id_identifier]) + 1) <= deviceId_max_length)) {
                 strcpy(mqttSettings.deviceId, doc[mqttSettings.wm_device_id_identifier]);
               }
@@ -263,27 +318,27 @@ void readSettingsFromConfig() {
               strcpy(mqttSettings.deviceId, snprintbuffer);
               shouldSaveConfig = true;  // Save config after exit to update the file
             }
-            if (doc.containsKey(mqttSettings.wm_mqtt_hostname_identifier)) {
+            if (!doc[mqttSettings.wm_mqtt_hostname_identifier].isNull()) {
               if ((strlen(doc[mqttSettings.wm_mqtt_hostname_identifier]) > 0) && ((strlen(doc[mqttSettings.wm_mqtt_hostname_identifier]) + 1) <= hostname_max_length)) {
                 strcpy(mqttSettings.hostname, doc[mqttSettings.wm_mqtt_hostname_identifier]);
               }
             }
-            if (doc.containsKey(mqttSettings.wm_mqtt_port_identifier)) {
+            if (!doc[mqttSettings.wm_mqtt_port_identifier].isNull()) {
               if ((strlen(doc[mqttSettings.wm_mqtt_port_identifier]) > 0) && ((strlen(doc[mqttSettings.wm_mqtt_port_identifier]) + 1) <= port_max_length)) {
                 strcpy(mqttSettings.port, doc[mqttSettings.wm_mqtt_port_identifier]);
               }
             }
-            if (doc.containsKey(mqttSettings.wm_mqtt_user_identifier)) {
+            if (!doc[mqttSettings.wm_mqtt_user_identifier].isNull()) {
               if ((strlen(doc[mqttSettings.wm_mqtt_user_identifier]) > 0) && ((strlen(doc[mqttSettings.wm_mqtt_user_identifier]) + 1) <= user_max_length)) {
                 strcpy(mqttSettings.user, doc[mqttSettings.wm_mqtt_user_identifier]);
               }
             }
-            if (doc.containsKey(mqttSettings.wm_mqtt_password_identifier)) {
+            if (!doc[mqttSettings.wm_mqtt_password_identifier].isNull()) {
               if ((strlen(doc[mqttSettings.wm_mqtt_password_identifier]) > 0) && ((strlen(doc[mqttSettings.wm_mqtt_password_identifier]) + 1) <= password_max_length)) {
                 strcpy(mqttSettings.password, doc[mqttSettings.wm_mqtt_password_identifier]);
               }
             }
-            if (doc.containsKey(mqttSettings.wm_mqtt_basetopic_identifier)) {
+            if (!doc[mqttSettings.wm_mqtt_basetopic_identifier].isNull()) {
               if ((strlen(doc[mqttSettings.wm_mqtt_basetopic_identifier]) > 0) && ((strlen(doc[mqttSettings.wm_mqtt_basetopic_identifier]) + 1) <= basetopic_max_length)) {
                 strcpy(mqttSettings.baseTopic, doc[mqttSettings.wm_mqtt_basetopic_identifier]);
                 MQTT_BASETOPIC = mqttSettings.baseTopic;
@@ -295,7 +350,7 @@ void readSettingsFromConfig() {
             }
 
             // MQTT Stream 2
-            if (doc.containsKey(mqttSettings.wm_mqtt2_hostname_identifier)) {
+            if (!doc[mqttSettings.wm_mqtt2_hostname_identifier].isNull()) {
               if ((strlen(doc[mqttSettings.wm_mqtt2_hostname_identifier]) > 0) && ((strlen(doc[mqttSettings.wm_mqtt2_hostname_identifier]) + 1) <= hostname_max_length)) {
                 strcpy(mqttSettings.hostname2, doc[mqttSettings.wm_mqtt2_hostname_identifier]);
               }
@@ -304,7 +359,7 @@ void readSettingsFromConfig() {
               strcpy(mqttSettings.hostname2, snprintbuffer);
               shouldSaveConfig = true;  // Save config after exit to update the file
             }
-            if (doc.containsKey(mqttSettings.wm_mqtt2_port_identifier)) {
+            if (!doc[mqttSettings.wm_mqtt2_port_identifier].isNull()) {
               if ((strlen(doc[mqttSettings.wm_mqtt2_port_identifier]) > 0) && ((strlen(doc[mqttSettings.wm_mqtt2_port_identifier]) + 1) <= port_max_length)) {
                 strcpy(mqttSettings.port2, doc[mqttSettings.wm_mqtt2_port_identifier]);
               }
@@ -313,7 +368,7 @@ void readSettingsFromConfig() {
               strcpy(mqttSettings.port2, snprintbuffer);
               shouldSaveConfig = true;  // Save config after exit to update the file
             }
-            if (doc.containsKey(mqttSettings.wm_mqtt2_user_identifier)) {
+            if (!doc[mqttSettings.wm_mqtt2_user_identifier].isNull()) {
               if ((strlen(doc[mqttSettings.wm_mqtt2_user_identifier]) > 0) && ((strlen(doc[mqttSettings.wm_mqtt2_user_identifier]) + 1) <= user_max_length)) {
                 strcpy(mqttSettings.user2, doc[mqttSettings.wm_mqtt2_user_identifier]);
               }
@@ -322,7 +377,7 @@ void readSettingsFromConfig() {
               strcpy(mqttSettings.user2, snprintbuffer);
               shouldSaveConfig = true;  // Save config after exit to update the file
             }
-            if (doc.containsKey(mqttSettings.wm_mqtt2_password_identifier)) {
+            if (!doc[mqttSettings.wm_mqtt2_password_identifier].isNull()) {
               if ((strlen(doc[mqttSettings.wm_mqtt2_password_identifier]) > 0) && ((strlen(doc[mqttSettings.wm_mqtt2_password_identifier]) + 1) <= password_max_length)) {
                 strcpy(mqttSettings.password2, doc[mqttSettings.wm_mqtt2_password_identifier]);
               }
@@ -331,7 +386,7 @@ void readSettingsFromConfig() {
               strcpy(mqttSettings.password2, snprintbuffer);
               shouldSaveConfig = true;  // Save config after exit to update the file
             }
-            if (doc.containsKey(mqttSettings.wm_mqtt2_basetopic_identifier)) {
+            if (!doc[mqttSettings.wm_mqtt2_basetopic_identifier].isNull()) {
               if ((strlen(doc[mqttSettings.wm_mqtt2_basetopic_identifier]) > 0) && ((strlen(doc[mqttSettings.wm_mqtt2_basetopic_identifier]) + 1) <= basetopic_max_length)) {
                 strcpy(mqttSettings.baseTopic2, doc[mqttSettings.wm_mqtt2_basetopic_identifier]);
                 MQTT_2_BASETOPIC = mqttSettings.baseTopic2;
@@ -342,7 +397,7 @@ void readSettingsFromConfig() {
               shouldSaveConfig = true;  // Save config after exit to update the file
             }
             // Unit Size
-            if (doc.containsKey(unitSettings.unitsize_identifier)) {
+            if (!doc[unitSettings.unitsize_identifier].isNull()) {
               if (doc[unitSettings.unitsize_identifier] > 0) {
                 unitSettings.UnitSize = doc[unitSettings.unitsize_identifier];
               }
@@ -350,7 +405,7 @@ void readSettingsFromConfig() {
               shouldSaveConfig = true;  // Save config after exit to update the file
             }
             // Glycol Strength
-            if (doc.containsKey(unitSettings.glycol_identifier)) {
+            if (!doc[unitSettings.glycol_identifier].isNull()) {
               if (doc[unitSettings.glycol_identifier] > 0) {
                 unitSettings.GlycolStrength = doc[unitSettings.glycol_identifier];
               }
@@ -358,7 +413,7 @@ void readSettingsFromConfig() {
               shouldSaveConfig = true;  // Save config after exit to update the file
             }
             // Compensation Curve
-            if (doc.containsKey(unitSettings.compcurve_identifier)) {
+            if (!doc[unitSettings.compcurve_identifier].isNull()) {
               if (strlen(doc[unitSettings.compcurve_identifier]) > 0) {
                 unitSettings.CompCurve = doc[unitSettings.compcurve_identifier].as<String>();
               }
@@ -366,52 +421,45 @@ void readSettingsFromConfig() {
               shouldSaveConfig = true;  // Save config after exit to update the file
             }
             // Short Cycle Protection
-            if (doc.containsKey(unitSettings.act_ctrl_sc_identifier)) {
+            if (!doc[unitSettings.act_ctrl_sc_identifier].isNull()) {
               unitSettings.shortcycleprotectionenabled = doc[unitSettings.act_ctrl_sc_identifier].as<bool>();
             } else {                    // For upgrading from <6.4.0, create the entry
               shouldSaveConfig = true;  // Save config after exit to update the file
             }
             // MELCloud Read Only
-            if (doc.containsKey(unitSettings.mel_block_identifier)) {
+            if (!doc[unitSettings.mel_block_identifier].isNull()) {
               unitSettings.BlockWriteFromMELCloud = doc[unitSettings.mel_block_identifier].as<bool>();
             } else {                    // For upgrading from <6.5.6, create the entry
               shouldSaveConfig = true;  // Save config after exit to update the file
             }
             // AC Remote Temp
-            if (doc.containsKey(unitSettings.remote_ac_identifier)) {
+            if (!doc[unitSettings.remote_ac_identifier].isNull()) {
               unitSettings.RemoteTempOn = doc[unitSettings.remote_ac_identifier].as<bool>();
             } else {                    // For upgrading from <6.5.6, create the entry
               shouldSaveConfig = true;  // Save config after exit to update the file
             }
             // Server Control Mode (restored after a reboot once MQTT is connected)
-            if (doc.containsKey(unitSettings.scm_identifier)) {
+            if (!doc[unitSettings.scm_identifier].isNull()) {
               unitSettings.scm_active = doc[unitSettings.scm_identifier].as<bool>();
             } else {                    // For upgrading from earlier firmware, create the entry
               shouldSaveConfig = true;  // Save config after exit to update the file
             }
+
+            DEBUG_PRINTLN(F("Parsed JSON: "));
+            PrintConfig(doc);  // Last: masks the passwords in doc, so everything above must have been read from it
           }
+        } else {
+          SetDeviceDefaults();  // Could not be opened, as below
         }
         configFile.close();
       } else {
         DEBUG_PRINTLN(F("No config file exists, using placeholder values"));
-        // Populate the Dynamic Variables (Device ID)
-#ifdef ESP8266
-        snprintf(DeviceID, deviceId_max_length, (String(ESP.getChipId(), HEX)).c_str());
-#endif
-#ifdef ESP32
-        snprintf(DeviceID, deviceId_max_length, (String(ESP.getEfuseMac(), HEX)).c_str());
-#endif
-        strcpy(mqttSettings.deviceId, DeviceID);
-        strcpy(mqttSettings.baseTopic, "ASHP/");
-        strcat(mqttSettings.baseTopic, DeviceID);
-        strcpy(mqttSettings.baseTopic2, DeviceID);  // Base topic 2 defaults to deviceID
-
-        MQTT_BASETOPIC = mqttSettings.baseTopic;
-        MQTT_2_BASETOPIC = mqttSettings.baseTopic2;
+        SetDeviceDefaults();      // Populate the Dynamic Variables (Device ID)
         shouldSaveConfig = true;  // Save config after exit to update the file
       }
     } else {
-      DEBUG_PRINTLN(F("Failed to mount File System"));
+      DEBUG_PRINTLN(F("Failed to mount File System - NOT formatted, use /erase to reset the device"));
+      SetDeviceDefaults();  // Not the 000000000000 placeholder: this is also the Home Assistant device and the default web interface password
     }
   }
 
@@ -539,6 +587,7 @@ void readSettingsFromConfig() {
     File configFile = LittleFS.open("/config.json", "w");
     if (!configFile) {
       DEBUG_PRINTLN(F("[FAILED] Unable to open config file for writing"));
+      if (!FileSystemMounted) { DEBUG_PRINTLN(F("File System not mounted: settings are lost at the next restart, use /erase to reset the device")); }
     } else {
       JsonDocument doc;
       doc[mqttSettings.wm_device_id_identifier] = mqttSettings.deviceId;
@@ -566,9 +615,7 @@ void readSettingsFromConfig() {
         DEBUG_PRINTLN(F("[FAILED]"));
       } else {
         DEBUG_PRINTLN(F("[DONE]"));
-        doc[unitSettings.webpass_identifier] = "********";  // Do not echo the web interface password to the debug port
-        serializeJson(doc, DEBUGPORT);
-        DEBUG_PRINTLN();
+        PrintConfig(doc);
 #ifndef ARDUINO_WT32_ETH01
         if (WiFi.status() == WL_CONNECTED) {
           DEBUG_PRINTLN(F("Restarting Web Server..."));  // Restart the web server now it's on WiFi
@@ -620,9 +667,33 @@ void readSettingsFromConfig() {
     }
   }
 
-  // Callback for webhooks
+  // Full factory reset, only when requested: File System (all settings, learned floor table) + WiFi credentials
+  void handleFullErase() {
+    // WiFiManager only checks the login on its own pages, so check it here (same rules: no login while the setup AP is open, or if it was disabled)
+    if (unitSettings.WebAuthEnabled && !wifiManager.getConfigPortalActive()) {
+      const char* pass = (strlen(unitSettings.WebPassword) > 0) ? unitSettings.WebPassword : mqttSettings.deviceId;
+      if (!wifiManager.server->authenticate("admin", pass)) {
+        wifiManager.server->requestAuthentication();
+        return;
+      }
+    }
+    DEBUG_PRINTLN(F("Erase requested: formatting File System and clearing WiFi"));
+#ifdef ARDUINO_WT32_ETH01
+    wifiManager.server->send(200, "text/plain", "Erasing all settings. The device will restart, then open its web page to set it up again.");
+#else
+    wifiManager.server->send(200, "text/plain", "Erasing all settings and WiFi details. The device will restart, then connect to 'Mitsubishi Bridge AP' to set it up again.");
+#endif
+    delay(1000);  // Let the reply reach the browser
+    if (!LittleFS.format()) { DEBUG_PRINTLN(F("File System format failed")); }
+    wifiManager.resetSettings();
+    delay(500);
+    RebootBridge();
+  }
+
+  // Callback for webhooks. Runs before WiFiManager adds its own pages, and the first handler for a path wins, so this replaces its WiFi only /erase
   void bindServerCallback() {
     wifiManager.server->on("/webhook", handleRoute);
+    wifiManager.server->on("/erase", handleFullErase);
   }
 
   void initializeWifiManager() {
@@ -633,17 +704,17 @@ void readSettingsFromConfig() {
     wifiManager.setTitle("Mitsi Bridge");
 
     // Set or Update the values
-    custom_device_id.setValue(mqttSettings.deviceId, deviceId_max_length);
-    custom_mqtt_server.setValue(mqttSettings.hostname, hostname_max_length);
-    custom_mqtt_port.setValue(mqttSettings.port, port_max_length);
-    custom_mqtt_user.setValue(mqttSettings.user, user_max_length);
-    custom_mqtt_pass.setValue(mqttSettings.password, password_max_length);
-    custom_mqtt_basetopic.setValue(mqttSettings.baseTopic, basetopic_max_length);
-    custom_mqtt2_server.setValue(mqttSettings.hostname2, hostname_max_length);
-    custom_mqtt2_port.setValue(mqttSettings.port2, port_max_length);
-    custom_mqtt2_user.setValue(mqttSettings.user2, user_max_length);
-    custom_mqtt2_pass.setValue(mqttSettings.password2, password_max_length);
-    custom_mqtt2_basetopic.setValue(mqttSettings.baseTopic2, basetopic_max_length);
+    custom_device_id.setValue(mqttSettings.deviceId, deviceId_max_length - 1);
+    custom_mqtt_server.setValue(mqttSettings.hostname, hostname_max_length - 1);
+    custom_mqtt_port.setValue(mqttSettings.port, port_max_length - 1);
+    custom_mqtt_user.setValue(mqttSettings.user, user_max_length - 1);
+    custom_mqtt_pass.setValue(mqttSettings.password, password_max_length - 1);
+    custom_mqtt_basetopic.setValue(mqttSettings.baseTopic, basetopic_max_length - 1);
+    custom_mqtt2_server.setValue(mqttSettings.hostname2, hostname_max_length - 1);
+    custom_mqtt2_port.setValue(mqttSettings.port2, port_max_length - 1);
+    custom_mqtt2_user.setValue(mqttSettings.user2, user_max_length - 1);
+    custom_mqtt2_pass.setValue(mqttSettings.password2, password_max_length - 1);
+    custom_mqtt2_basetopic.setValue(mqttSettings.baseTopic2, basetopic_max_length - 1);
 
     // Add the custom MQTT parameters here
     wifiManager.addParameter(&custom_mqtt_server);
@@ -709,7 +780,6 @@ void readSettingsFromConfig() {
 
     // Compile Topics
     String MQTT_DISCOVERY_TOPIC, Buffer_Topic;
-    int j;
 
 // -- Entities Configuration JSON -- //
 #ifdef ESP8266
@@ -875,7 +945,7 @@ void readSettingsFromConfig() {
           Config["options"][3] = "Cooling Temperature";
           Config["options"][4] = "Cooling Flow";
           Config["options"][5] = "Dry Up";
-          Config["options"][6] = "Cooling Compensation";
+          Config["options"][6] = "Cool Compensation";  // Must match the state template and the command handler
         }
         MQTT_DISCOVERY_TOPIC = String(MQTT_DISCOVERY_TOPICS[4]);
       }
@@ -995,7 +1065,6 @@ void readSettingsFromConfig() {
 
     // Compile Topics
     String MQTT_DISCOVERY_TOPIC, Buffer_Topic;
-    int j;
 
 // -- Entities Configuration JSON -- //
 #ifdef ESP8266

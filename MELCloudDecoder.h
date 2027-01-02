@@ -20,6 +20,7 @@ typedef struct _MelCloudStatus {
   uint8_t ConnectRequest, MELRequest1, MELRequest2, MEL_HB_Request;
   bool A2ADevice, A2WDevice;
   bool MEL_Online = false;
+  bool SessionActive = false;  // Handshake complete: the adapter is sending requests, not just sync frames
 } MelCloudStatus;
 
 

@@ -19,7 +19,9 @@ On Proxy Carrier Boards: 38 = Rx from FTC, 39 = Tx from FTC, 8 = Rx from MELClou
 
 
 
-Wemos D1 Mini
+Wemos D1 Mini (ESP8266, deprecated)
+
+⚠️ **Deprecated from 1 January 2027.** New firmware versions are built for ESP32 hardware only. The last pre-compiled version for this board is v6.6.0-h1.
 
 1. Download the files from the [/build](https://github.com/F1p/Mitsubishi-CN105-Protocol-Decode/tree/master/build/esp8266.esp8266.d1_mini) folder.
 
@@ -29,7 +31,9 @@ Wemos D1 Mini
 
 
 
-Gen 1 ESP8266 (Generic)
+Gen 1 ESP8266 (Generic, deprecated)
+
+⚠️ **Deprecated from 1 January 2027.** New firmware versions are built for ESP32 hardware only. The last pre-compiled version for this board is v7.1.4.
 
 1. Download the files from the [/build](https://github.com/F1p/Mitsubishi-CN105-Protocol-Decode/tree/master/build/esp8266.esp8266.generic) folder.
 
@@ -38,7 +42,18 @@ Gen 1 ESP8266 (Generic)
 3. The Pins on the Wemos D1 Mini are: D0 = Tx, D5 = Rx
 
 
+# Erase all settings (ESP32 and ESP8266)
+
+Open `http://<device IP>/erase` (log in if asked), or hold the button for 10 seconds on devices that have one. This erases all settings and the WiFi details, then restarts the device ready to be set up again.
+
+On ESP32 devices, from v7.2.0, settings are never erased automatically. If the device starts with default settings, restart it first: if they do not come back, the stored settings cannot be read, so use the erase above and set it up again.
+
+
 # Compile from scratch 
+The code is in English by default. To compile another language, change both of these:
+- Home Assistant entity names: `#define LANG_EN` at the top of `ECODAN_Bridge.ino` (EN, DE, ES, FI, FR, IT, NL, PL or SE)
+- Setup web pages: `WM_STRINGS_FILE` in `Custom WiFiManager/WiFiManager.h` (`wm_strings_en.h`, `wm_strings_es.h` or `wm_strings_fr.h`)
+
 ESP32
 
 
@@ -76,7 +91,7 @@ Compiled with M5Stack settings:
 
 
 
-ESP8266
+ESP8266 (deprecated from 1 January 2027, no longer tested)
 
 Boards Manager > ESP8266 by ESP8266 Community (v3.1.2)
 

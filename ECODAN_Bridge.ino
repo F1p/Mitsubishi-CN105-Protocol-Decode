@@ -11,9 +11,10 @@
 
     You should have received a copy of the GNU General Public License
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
 
 // -- Supported Hardware -- //
-/* As sold Witty ESP8266 based               / Core 3.1.2 / Flash 4MB (1MB FS / 1MB OTA - 16KB Cache/48KB IRAM not shared) */
+/* DEPRECATED (1 Jan 2027): Witty ESP8266    / Core 3.1.2 / Flash 4MB (1MB FS / 1MB OTA - 16KB Cache/48KB IRAM not shared) */
 /* ESP32 AtomS3 Lite (ESP32S3 Dev Module)    / Core 3.1.1 / Flash 8M with SPIFFS (3MB APP / 1.5MB SPIFFS)                  */
 /* ESP32 Ethernet WT32-ETH01                 / Core 3.1.1 / Flash 4MB (1.9MB APP / 180KB SPIFFS)                           */
 
@@ -55,6 +56,8 @@
 #include <WiFiClientSecure.h>
 #include "HttpsOTAUpdate.h"
 #include <esp_wifi.h>
+#include <esp_partition.h>
+#include <esp_ota_ops.h>
 
 #ifdef ARDUINO_WT32_ETH01
 #include <Arduino.h>
@@ -83,7 +86,7 @@
 
 #endif  // ESP8266 || ESP32
 
-String FirmwareVersion = "7.1.6";
+String FirmwareVersion = "7.2.0";
 String LatestFirmwareVersion;
 
 // Language for OTA Check
@@ -111,6 +114,8 @@ String Language = "_EN";
 
 
 bool update_in_progress = false;
+bool OTARestartPending = false;      // Firmware downloaded, waiting for RestartAllowed()
+unsigned long OTARestartMillis = 0;  // When the download finished
 String update_summary = "";
 
 #ifdef ARDUINO_M5STACK_ATOMS3
@@ -183,12 +188,12 @@ int Heart_Value = 0;        // Heatbeat ID
 
 unsigned long SERIAL_BAUD = 2400;
 bool shouldSaveConfig = false;
-const int deviceId_max_length = 15;
-const int hostname_max_length = 200;
-const int port_max_length = 10;
-const int user_max_length = 30;
-const int password_max_length = 50;
-const int basetopic_max_length = 30;
+const int deviceId_max_length = 16;  // Maximum characters plus the terminating null (here and below)
+const int hostname_max_length = 201;
+const int port_max_length = 11;
+const int user_max_length = 31;
+const int password_max_length = 51;
+const int basetopic_max_length = 31;
 const int webpass_min_length = 4;   // Web interface password (set from Home Assistant): minimum characters
 const int webpass_max_length = 33;  // 32 characters plus the terminating null
 bool ShortCycleProtectionActive = false;
@@ -209,10 +214,10 @@ const float DHW_Follow_Min_Change = 0.5;         // DHW flow following rewrites 
                                                  // so the read cycle never completed during Hot Water. 1.0 halves the writes again, but the FSP can then lag the flow by up to 1.0C at the hand back
 
 // -- Floor-aware Anti-Stop Flow Following (7.1.3) -- //
-const float FOLLOW_MARGIN = 1.0;                      // Following holds FSP this far below the measured flow (fewest FTC frequency step-ups in logged data)
-const float FOLLOW_STEP_UP_ERR = 1.5;                 // Follow up once flow - FSP reaches this (the FTC stops the outdoor unit at > +2.0C, flow reads in 0.5C steps)
+const float FOLLOW_MARGIN = 0.7;                      // Following holds FSP this far below the measured flow. Logged (Dec 2026, curve drops aside): 1 stop in 244h with the flow under 0.95C above FSP, 0.34/h at 1.0C
+const float FOLLOW_STEP_UP_ERR = 1.2;                 // Follow up once flow - FSP reaches this: one 0.5C sensor step above FOLLOW_MARGIN (logged: 1.3 stops/h at 1.5C, and always above 2.0C)
 const float FOLLOW_FAST_LEAD = 3.0;                   // On a fast flow rise the FSP goes this far ABOVE the flow, limited by the ceiling (#91)
-const float FOLLOW_STEP_DOWN_ERR = 0.5;               // Follow down once flow - FSP falls to this, before it reaches 0 (logged: ~30+ step-ups/h with flow at or below FSP)
+const float FOLLOW_STEP_DOWN_ERR = 0.2;               // Follow down once flow - FSP falls to this, one sensor step below FOLLOW_MARGIN, before it reaches 0 (logged: ~30+ step-ups/h with flow at or below FSP)
 const int FLOOR_BUCKETS = 41;                         // 1C outdoor buckets, -20C .. +20C (clamped at the ends)
 const int FLOOR_MIN_VALID_HZ = 10;                    // Lowest frequency accepted as a floor. Some compressors reduce to 16Hz, so nothing above this is assumed
 const unsigned long FLOOR_LEARN_RUN_S = 900;          // Ignore the first 15 min of a run (16Hz > 20Hz > floor start ramp, cold start ramp up)
@@ -227,6 +232,27 @@ int FloorHzNow = 0;          // Learned floor for the current outdoor temperatur
 bool FloorRunEnded = false;  // Room satisfied during a floor run: stop following until the next compressor start
 float FollowOffset = 0;      // Current Zone 1 FSP offset above the curve / user target, from flow following (C)
 uint8_t FollowLowReads = 0;  // Consecutive reads at or below FOLLOW_STEP_DOWN_ERR (persistence before a downward write)
+
+// -- Curve Letdown -- //
+// Used when the Zone 1 Comp Curve drops (end of a boost, setback, room influence) while the flow is still warm. Nothing here is a flow temperature, frequency, outdoor
+// temperature or time to cool: those differ with unit size, emitters and water volume. Only the FTC's +2.0C rule, the 0.5C sensor step and the measured flow are used.
+const float LETDOWN_GAP = 0.7;                        // The FSP is held this far below the highest recent flow, as FOLLOW_MARGIN. Logged: the compressor slows most at 0.45 - 0.95C, a larger gap only adds stops
+const float LETDOWN_GAP_LOW = 0.5;                    // Used instead until the next reboot if this unit has stopped twice straight after a letdown write
+const float LETDOWN_MIN_DROP = 0.5;                   // Smaller curve changes (normal weather drift) are written straight away, as before
+const unsigned long LETDOWN_STALL_MS = 1200000;       // Hand over to normal following after 20 min without the flow falling another 0.5C (compressor at its minimum)
+const unsigned long LETDOWN_MAX_MS = 3600000;         // ...or after 60 min in total
+const unsigned long LETDOWN_STOP_WINDOW_MS = 90000;   // An outdoor unit stop this soon after a letdown write counts against LETDOWN_GAP
+bool CurveLetdownActive = false;
+float LetdownGapNow = LETDOWN_GAP;  // Drops to LETDOWN_GAP_LOW until the next reboot if this unit has stopped twice straight after a letdown write
+uint8_t LetdownStops = 0;
+float LetdownStartFSP = 0;             // FSP when the letdown started: the overshoot cap is counted from here until it ends
+float LetdownLowest = 0;               // Lowest "highest recent flow" so far, to measure progress
+unsigned long LetdownStartMs = 0;
+unsigned long LetdownProgressMs = 0;
+unsigned long LetdownWriteMs = 0;
+float FlowHighNow = 0;                 // Highest flow in the current / previous 90s, so a flow reading flickering between two 0.5C steps does not cause writes
+float FlowHighPrev = 0;
+unsigned long FlowHighMs = 0;
 
 int lastResetDay = -1;
 const int OAT_Window_Size = 300;
@@ -248,6 +274,17 @@ bool SCMRestorePending = false;    // Saved Server Control Mode still to be rest
 bool ButtonRebootPending = false;  // Button exit requested, waiting for the heat pump write + config save before rebooting
 bool ButtonFactoryReset = false;   // Button was held 10s+, wipe WiFi + file system once the exit has been written
 unsigned long ButtonRebootStartMillis = 0;
+
+// -- Server Control Mode Failsafe (GitHub issue #83, discussion #86) -- //
+// The FTC holds Server Control Mode and the prohibits itself, so a Home Assistant, broker or network outage would otherwise leave them in place indefinitely.
+// Once neither MQTT broker has been connected for SCM_FAILSAFE_MS, the bridge leaves Server Control Mode and the FTC goes back to its own schedules.
+const unsigned long SCM_FAILSAFE_MS = 300000;         // 5 min with neither broker connected
+const unsigned long SCM_FAILSAFE_RETRY_MS = 60000;    // Gap between exit attempts while the FTC still reports Server Control Mode (a write can fail to latch)
+const uint8_t SCM_FAILSAFE_MAX_ATTEMPTS = 3;          // Per outage, so the bridge never keeps fighting something else that sets Server Control Mode
+unsigned long MQTTLastConnectedMillis = 0;            // Last loop pass with a broker connected (0 = boot, so a broker that never connects also counts)
+unsigned long SCMFailsafeAttemptMillis = 0;
+uint8_t SCMFailsafeAttempts = 0;                      // Exit attempts in this outage, cleared when a broker is connected again
+bool SCMFailsafeTripped = false;                      // Published as SCMFailsafe in the status report, until Server Control Mode is next set over MQTT (RAM only)
 
 #ifdef ESP32  // Define the M5Stack AtomS3
 const char* ISGR_root_ca =
@@ -396,23 +433,26 @@ PubSubClient MQTTClient2(NetworkClient2);
 ESPTelnet TelnetServer;
 
 // Delcare Global Scope for Non-Blocking, always active Portal with "TEMP" placeholder, real values populated later from filesystem
-WiFiManagerParameter custom_mqtt_server("server", "<b>Required</b> Primary MQTT Server (IP Address or DNS)", "TEMP", hostname_max_length);
-WiFiManagerParameter custom_mqtt_user("user", "Primary MQTT Username", "TEMP", user_max_length);
-WiFiManagerParameter custom_mqtt_pass("pass", "Primary MQTT Password", "TEMP", password_max_length);
-WiFiManagerParameter custom_mqtt_port("port", "Primary MQTT Server Port (Default: 1883)", "TEMP", port_max_length);
-WiFiManagerParameter custom_mqtt_basetopic("basetopic", "Primary MQTT Base Topic<br><font size='0.8em'>A unique topic name</font>", "TEMP", basetopic_max_length);
-WiFiManagerParameter custom_mqtt2_server("server2", "<hr><b>Optional</b> Secondary MQTT Server<br><font size='0.8em'>You can send data to a second MQTT broker, <b>leave default or blank if not in use</b></font>", "TEMP", hostname_max_length);
-WiFiManagerParameter custom_mqtt2_user("user2", "Secondary MQTT Username", "TEMP", user_max_length);
-WiFiManagerParameter custom_mqtt2_pass("pass2", "Secondary MQTT Password", "TEMP", password_max_length);
-WiFiManagerParameter custom_mqtt2_port("port2", "Secondary MQTT Server Port", "TEMP", port_max_length);
-WiFiManagerParameter custom_mqtt2_basetopic("basetopic2", "Secondary MQTT Base Topic", "TEMP", basetopic_max_length);
-WiFiManagerParameter custom_device_id("device_id", "<hr>Device ID<br><font size='0.8em'>Only modify if upgrading or changing hardware, copy your previous device ID over</font>", "TEMP", deviceId_max_length);
+WiFiManagerParameter custom_mqtt_server("server", "<b>Required</b> Primary MQTT Server (IP Address or DNS)", "TEMP", hostname_max_length - 1);
+WiFiManagerParameter custom_mqtt_user("user", "Primary MQTT Username", "TEMP", user_max_length - 1);
+WiFiManagerParameter custom_mqtt_pass("pass", "Primary MQTT Password", "TEMP", password_max_length - 1);
+WiFiManagerParameter custom_mqtt_port("port", "Primary MQTT Server Port (Default: 1883)", "TEMP", port_max_length - 1);
+WiFiManagerParameter custom_mqtt_basetopic("basetopic", "Primary MQTT Base Topic<br><font size='0.8em'>A unique topic name</font>", "TEMP", basetopic_max_length - 1);
+WiFiManagerParameter custom_mqtt2_server("server2", "<hr><b>Optional</b> Secondary MQTT Server<br><font size='0.8em'>You can send data to a second MQTT broker, <b>leave default or blank if not in use</b></font>", "TEMP", hostname_max_length - 1);
+WiFiManagerParameter custom_mqtt2_user("user2", "Secondary MQTT Username", "TEMP", user_max_length - 1);
+WiFiManagerParameter custom_mqtt2_pass("pass2", "Secondary MQTT Password", "TEMP", password_max_length - 1);
+WiFiManagerParameter custom_mqtt2_port("port2", "Secondary MQTT Server Port", "TEMP", port_max_length - 1);
+WiFiManagerParameter custom_mqtt2_basetopic("basetopic2", "Secondary MQTT Base Topic", "TEMP", basetopic_max_length - 1);
+WiFiManagerParameter custom_device_id("device_id", "<hr>Device ID<br><font size='0.8em'>Only modify if upgrading or changing hardware, copy your previous device ID over</font>", "TEMP", deviceId_max_length - 1);
 
 WiFiManager wifiManager;
 
 #include "TimerCallBack.h"
 #include "Debug.h"
 #include "MQTTDiscovery.h"
+
+bool FileSystemMounted = false;  // False = settings can't be read or saved. Only /erase (or the 10s button hold) may format
+void RebootBridge(void);         // Used by handleFullErase() in MQTTConfig.h
 #include "MQTTConfig.h"
 
 
@@ -424,6 +464,7 @@ void TriggerStateMachines(void);
 void HandleReconnection(void);
 void RebootBridge(void);
 bool RestartAllowed(unsigned long OverdueFor);
+bool BrokerConfigured(void);
 void MQTTWatchdog(void);
 void SaveSCMIntent(void);
 void ExitShortCycleLockout(bool WriteToFTC);
@@ -431,6 +472,8 @@ void SaveDHWBoostState(void);
 void RestoreDHWBoostState(void);
 void RestoreServerControlMode(void);
 void ExitServerControlMode(void);
+void ServerControlModeFailsafe(void);
+bool SCMFailsafeDue(void);
 void SetZoneProhibit(uint8_t Index, uint8_t OnOff);
 uint8_t ControlModeInDirection(uint8_t Mode, bool Cool);
 void ZoneClimateMode(uint8_t Zone, const String& Request);
@@ -455,6 +498,9 @@ void post_dhw_flow_follower(void);
 void ReleaseFlowFollowing(void);
 void LearnFloor(void);
 void HeatingFlowFollower(void);
+bool HeatingFollowGate(void);
+bool CurveLetdownNeeded(void);
+void StartCurveLetdown(void);
 void LoadFloorTable(void);
 void SaveFloorTable(void);
 int EffectiveFloorHz(float oat);
@@ -495,7 +541,7 @@ unsigned long lastBlinkTime = 0;                   // variable for comparing mil
 unsigned long PortalRetryMillis = 0;               // Last STA retry while the config portal is open
 unsigned long PortalNoClientMillis = 0;            // Last time the config portal AP had no device joined
 #define PORTAL_CLIENT_GRACE 300000UL               // A device on the portal AP holds off the saved WiFi retry for this long, then retries carry on around it
-#define MQTT_WIFI_RESET_FIRST 300000UL             // WiFi connected but no MQTT broker for 5 min: reconnect the WiFi
+#define MQTT_WIFI_RESET_FIRST 180000UL             // WiFi connected but no MQTT broker for 3 min: reconnect the WiFi (before the Server Control Mode failsafe acts at 5 min)
 #define MQTT_WIFI_RESET_REPEAT 900000UL            // ...and every 15 min after that
 #define MQTT_RESTART_AFTER 3600000UL               // Still no broker after 60 min: restart, once (only if a broker has been connected since boot)
 #define RESTART_HOLD_MAX 7200000UL                 // Longest an automatic restart waits for a lockout, DHW boost or write to finish
@@ -542,11 +588,11 @@ static bool eth_connected = false;
 #endif
 
 #if defined(ESP32) && !defined(ARDUINO_WT32_ETH01)
-#define ROAM_CHECK_INTERVAL 300000UL  // Vérification toutes les 5 min
-#define ROAM_FIRST_CHECK 20000UL      // Première vérification 20 s après chaque (re)connexion
-#define ROAM_WEAK_RSSI -70            // Au-dessus : signal correct, aucun scan
-#define ROAM_MIN_GAIN 8               // Gain minimum (dB) pour changer de borne
-#define ROAM_UNLOCK_AFTER 30000UL     // Borne choisie injoignable depuis 30 s : on accepte n'importe quelle borne
+#define ROAM_CHECK_INTERVAL 300000UL  // Check every 5 min
+#define ROAM_FIRST_CHECK 20000UL      // First check 20 s after each (re)connection
+#define ROAM_WEAK_RSSI -70            // Above this the signal is good enough, no scan
+#define ROAM_MIN_GAIN 8               // Minimum gain (dB) to change AP
+#define ROAM_UNLOCK_AFTER 30000UL     // Chosen AP unreachable for 30 s: accept any AP
 #define ROAM_CLEAR_LOCK_EVERY 2000UL  // Connected with the AP lock still saved: interval between attempts to clear it
 unsigned long RoamLastCheck = 0;
 unsigned long RoamLockMillis = 0;  // Last roam, unlock or lock clearing attempt
@@ -572,7 +618,6 @@ void setup() {
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
   ClearSavedAPLock();  // A restart with a roam lock saved would otherwise only ever try that one AP
 #endif
-  DEBUGPORT.begin(DEBUGBAUD);  // Start Debug
 
   HEATPUMP_STREAM.begin(SERIAL_BAUD, SERIAL_CONFIG, FTCCable_RxPin, FTCCable_TxPin);  // Rx, Tx
   HeatPump.SetStream(&HEATPUMP_STREAM);
@@ -722,19 +767,29 @@ void loop() {
   }
 
   MELCloud.Process();
+  MELCloudQueryReplyEngine();  // Answer the adapter now, not after the rest of the loop: its handshake is time critical
   wifiManager.process();
 
 
 #ifdef ESP32
   otastatus = HttpsOTA.status();
-  if (otastatus == HTTPS_OTA_SUCCESS) {
-    printCurrentTime();
-    DEBUG_PRINTLN(F("Firmware updated successfully - Rebooting..."));
-    update_summary = "Update Successful - Rebooting";
-    UpdateReport();  // Send MQTT Status out
-    delay(1000);
-    ESP.restart();
-  } else if (otastatus == HTTPS_OTA_FAIL) {
+  // The library never clears its failed flag, so after one failed update it can't report a successful retry. A changed boot partition shows the new firmware is installed
+  const bool OTAInstalled = update_in_progress && esp_ota_get_boot_partition() != esp_ota_get_running_partition();
+  if (otastatus == HTTPS_OTA_SUCCESS || OTAInstalled || OTARestartPending) {
+    if (!OTARestartPending) {
+      OTARestartPending = true;
+      OTARestartMillis = millis();
+      update_in_progress = false;  // The download is finished, RestartAllowed() waits for it otherwise
+      printCurrentTime();
+      DEBUG_PRINTLN(F("Firmware updated successfully - Rebooting..."));
+      update_summary = ShortCycleProtectionActive ? "Update Successful - Rebooting after Short Cycle Lockout" : "Update Successful - Rebooting";
+      UpdateReport();  // Send MQTT Status out
+    }
+    if (RestartAllowed(millis() - OTARestartMillis)) {  // A lockout (or DHW boost) can start during the download, and its restore must reach the FTC first
+      delay(1000);
+      ESP.restart();
+    }
+  } else if (otastatus == HTTPS_OTA_FAIL && update_in_progress) {  // Once per attempt, the status stays at failed
     printCurrentTime();
     DEBUG_PRINTLN(F("Firmware Update Failed"));
     update_summary = "Update Failed";
@@ -822,6 +877,10 @@ void loop() {
   // -- Server Control Mode Restore (once MQTT is connected) -- //
   RestoreServerControlMode();
 
+  // -- Server Control Mode Failsafe (no MQTT broker for 5 min) -- //
+  // Before the WiFi Status Handler, so on the pass the 5 min WiFi restart is due the exit has already been queued and the restart waits for it
+  ServerControlModeFailsafe();
+
   // -- Time Sync -- //
   if (HeatPump.Status.SyncTime) { syncCurrentTime(); }
 
@@ -869,7 +928,7 @@ void loop() {
 #endif
     }  // Wait for 5 mins to try reconnects then force restart
 #if defined(ESP32) && !defined(ARDUINO_WT32_ETH01)
-    WiFiRoamUnlock(millis() - wifipreviousMillis);  // Patch local : relâche la borne choisie si elle a disparu
+    WiFiRoamUnlock(millis() - wifipreviousMillis);  // Release the chosen AP if it has gone
 #endif
     WiFiConnectedLastLoop = false;
   } else if (WiFi.status() != WL_CONNECTED && wifiManager.getConfigPortalActive()) {
@@ -1036,18 +1095,20 @@ void loop() {
 
 #endif
 
-  // -- Normal DHW Boost Handler (Enter SCM > Remove DHW Prohibit > Remain or Exit SCM) -- //
-  if ((HeatPump.Status.LastSystemOperationMode == 1 || HeatPump.Status.LastSystemOperationMode == 6) && HeatPump.Status.SystemOperationMode != 1 && NormalHWBoostOperating == 1) {
-    RestoreDHWBoostState();      // Restore Server Control Mode + Prohibits (left with the Short Cycle lockout if one is active)
-    WriteInProgress = true;      // Wait For OK
-    NormalHWBoostOperating = 0;  // Don't enter again
-  }
   // Edge triggered on the mode seen at the previous pass. LastSystemOperationMode is only updated when 0x26 is read again (once per read cycle), so testing it
   // here stayed true on every pass until then: PostDHWTimer was re-armed and its safety cap restarted on each pass, and when the hand back conditions were already
   // met, post_dhw_flow_follower() ran CalculateCompCurve() (JSON parse, FTC write, CompCurve publish to both brokers) on every pass for up to a whole read cycle
   const uint8_t SysOpModeNow = HeatPump.Status.SystemOperationMode;
   const bool DHWRunEnded = (SysOpModeLastLoop == 1 && SysOpModeNow != 1) || (SysOpModeLastLoop == 6 && SysOpModeNow != 6);
   SysOpModeLastLoop = SysOpModeNow;
+
+  // -- Normal DHW Boost Handler (Enter SCM > Remove DHW Prohibit > Remain or Exit SCM) -- //
+  // On the same edge: a boost requested straight after an earlier hot water run was ended at once while LastSystemOperationMode still showed that run
+  if (DHWRunEnded && SysOpModeNow != 1 && NormalHWBoostOperating == 1) {
+    RestoreDHWBoostState();      // Restore Server Control Mode + Prohibits (left with the Short Cycle lockout if one is active)
+    WriteInProgress = true;      // Wait For OK
+    NormalHWBoostOperating = 0;  // Don't enter again
+  }
   if (DHWRunEnded && (DHWFlowFollowingActive || DHWFollowedThisRun)) {
     PostDHWTimer = true;                  // Start timing
     postdhwfspdurationMillis = millis();  // Start the post DHW timer
@@ -1219,7 +1280,10 @@ void loop() {
 
   // -- MELCloud Timeout -- //
   if (MELCloud_Adapter_Connected) {
-    if (millis() - MELCloud.LastMELCloudMessage() >= 60000) { MELCloud_Adapter_Connected = false; }  // If there is no MELCloud Message for 60s consider it disconnected
+    if (millis() - MELCloud.LastMELCloudMessage() >= 60000) {  // If there is no MELCloud Message for 60s consider it disconnected
+      MELCloud_Adapter_Connected = false;
+      MELCloud.Connected = false;  // Left set, the next loop marked the adapter as connected again
+    }
   } else {
     if (MELCloud.Connected) { MELCloud_Adapter_Connected = true; }  // If a MELCloud Message appears, set true again
   }
@@ -1241,6 +1305,13 @@ bool RestartAllowed(unsigned long OverdueFor) {
   return true;
 }
 
+// False when neither MQTT broker has been set up, e.g. a bridge used only with MELCloud: having no broker connected is then normal, not an outage
+bool BrokerConfigured(void) {
+  const bool Broker1Set = strcmp(mqttSettings.hostname, "IPorDNS") != 0 && strcmp(mqttSettings.hostname, "") != 0;
+  const bool Broker2Set = strcmp(mqttSettings.hostname2, "IPorDNS") != 0 && strcmp(mqttSettings.hostname2, "") != 0;
+  return Broker1Set || Broker2Set;
+}
+
 // WiFi reports connected (or Ethernet), but no MQTT broker is. handleMQTTState only repeats the same connection, and the WiFi handler restarts on WiFi.status(),
 // which can stay at connected after the link has gone (the ESP32 core leaves it unchanged when the disconnect reason is AUTH_EXPIRE).
 // First the WiFi is reconnected. If there is still no broker after an hour the bridge restarts, but only if one has been connected since boot: with the broker
@@ -1249,19 +1320,21 @@ void MQTTWatchdog(void) {
   static bool ConnectedSinceBoot = false;
   static unsigned long LastPass = 0;
   static unsigned long DownFor = 0;  // Counts only while the network is up, a WiFi loss has its own handling
+#ifndef ARDUINO_WT32_ETH01
   static unsigned long NextWiFiReset = MQTT_WIFI_RESET_FIRST;
+#endif
 
   const unsigned long Now = millis();
   const unsigned long Elapsed = Now - LastPass;
   LastPass = Now;
 
-  const bool Broker1Set = strcmp(mqttSettings.hostname, "IPorDNS") != 0 && strcmp(mqttSettings.hostname, "") != 0;
-  const bool Broker2Set = strcmp(mqttSettings.hostname2, "IPorDNS") != 0 && strcmp(mqttSettings.hostname2, "") != 0;
   const bool Connected = MQTTClient1.connected() || MQTTClient2.connected();
   if (Connected) { ConnectedSinceBoot = true; }
-  if (Connected || (!Broker1Set && !Broker2Set)) {
+  if (Connected || !BrokerConfigured()) {
     DownFor = 0;
+#ifndef ARDUINO_WT32_ETH01
     NextWiFiReset = MQTT_WIFI_RESET_FIRST;
+#endif
     return;
   }
 #ifndef ARDUINO_WT32_ETH01
@@ -1351,6 +1424,7 @@ void RestoreDHWBoostState(void) {
 // The prohibit states themselves are held by the FTC, so they are not stored here.
 void SaveSCMIntent(void) {
   SCMRestorePending = false;                                                  // The latest user command supersedes any restore still pending
+  SCMFailsafeTripped = false;                                                 // Server Control Mode set over MQTT again, clear the failsafe status
   if (ShortCycleProtectionActive || NormalHWBoostOperating == 1) { return; }  // Temporary use of Server Control Mode by the bridge is not the user's state
   bool active = (HeatPump.Status.SvrControlMode != 0);
   if (active != unitSettings.scm_active) {
@@ -1379,7 +1453,7 @@ void RestoreServerControlMode(void) {
   HeatPump.Status.SvrControlMode = 1;  // Publish the status just written
 }
 
-// Leaves Server Control Mode (push button) and clears the saved state so it is not restored on the next boot
+// Leaves Server Control Mode (push button or MQTT failsafe) and clears the saved state so it is not restored on the next boot
 void ExitServerControlMode(void) {
   if (HeatPump.PrevConnected) {  // A2W only, an A2A unit has no Server Control Mode and a queued A2W write would never clear
     HeatPump.SetSvrControlMode(0, HeatPump.Status.ProhibitDHW, HeatPump.Status.ProhibitHeatingZ1, HeatPump.Status.ProhibitCoolingZ1, HeatPump.Status.ProhibitHeatingZ2, HeatPump.Status.ProhibitCoolingZ2);
@@ -1389,6 +1463,65 @@ void ExitServerControlMode(void) {
   unitSettings.scm_active = false;
   SCMRestorePending = false;
   shouldSaveConfig = true;
+}
+
+// Server Control Mode failsafe (GitHub issue #83, discussion #86): once neither MQTT broker has been connected for SCM_FAILSAFE_MS, leave Server Control Mode
+// so the FTC goes back to its own schedules, instead of holding the last prohibits (heating or hot water off) until Home Assistant returns.
+// Server Control Mode is then not put back by the bridge: the saved state is cleared as the push button exit does, so neither a later reboot nor a restore
+// still pending from boot turns it back on with stale prohibits when a broker returns. Home Assistant turns it on again when it is ready.
+// - A Short Cycle Protection lockout in progress on top of the user's Server Control Mode finishes resting the compressor, then leaves Server Control Mode
+//   instead of putting it back. A lockout started while Server Control Mode was off is the bridge's own and ends on its timer as normal.
+// - A DHW Boost in progress is ended (the hot water run itself is left to the FTC), otherwise its restore would put Server Control Mode back on.
+// - Does nothing when no broker is set up: Server Control Mode was then set by something else (e.g. MELCloud).
+// - The automatic restarts wait for the exit to be written and saved, and for a lockout to finish, see RestartAllowed().
+// - If the FTC still reports Server Control Mode after an attempt (the write did not latch, or something else set it), the exit is retried every
+//   SCM_FAILSAFE_RETRY_MS, at most SCM_FAILSAFE_MAX_ATTEMPTS times per outage.
+void ServerControlModeFailsafe(void) {
+#ifdef ARDUINO_WT32_ETH01
+  const bool NetworkUp = eth_connected;
+#else
+  const bool NetworkUp = (WiFi.status() == WL_CONNECTED);  // Stops the timer as soon as WiFi drops (the brokers only time out later), so it runs alongside the 5 min WiFi restart
+#endif
+  if (!BrokerConfigured() || (NetworkUp && (MQTTClient1.connected() || MQTTClient2.connected()))) {
+    MQTTLastConnectedMillis = millis();
+    SCMFailsafeAttempts = 0;  // Each outage gets its own attempts
+    return;
+  }
+  if (millis() - MQTTLastConnectedMillis < SCM_FAILSAFE_MS) { return; }
+
+  // No broker for 5 min: from here Server Control Mode must not come back on by itself, whether or not the FTC is in it now
+  SCMRestorePending = false;
+  if (unitSettings.scm_active) {
+    unitSettings.scm_active = false;
+    shouldSaveConfig = true;
+  }
+
+  if (!SCMFailsafeDue()) { return; }
+  if (cmd_queue_length > 0 || WriteInProgress) { return; }  // Never stack on top of another write
+
+  SCMFailsafeAttempts++;
+  SCMFailsafeAttemptMillis = millis();
+  SCMFailsafeTripped = true;
+  printCurrentTime();
+  if (ShortCycleProtectionActive) {  // SCMFailsafeDue() only gets here when the user was in Server Control Mode before the lockout
+    DEBUG_PRINTLN(F("No MQTT broker for 5 min, Server Control Mode will be left when the Short Cycle lockout ends"));
+    shortcycleprotection_svc_pre[0] = 0;  // ExitShortCycleLockout() then writes Server Control Mode off instead of putting it back
+    return;
+  }
+  DEBUG_PRINTLN(F("No MQTT broker for 5 min, leaving Server Control Mode"));
+  NormalHWBoostOperating = 0;  // A DHW Boost restore would put the Server Control Mode saved at its start back on
+  ExitServerControlMode();
+}
+
+// True when the failsafe has an exit to make (it may still be waiting for another write to finish)
+bool SCMFailsafeDue(void) {
+  if (millis() - MQTTLastConnectedMillis < SCM_FAILSAFE_MS) { return false; }               // A broker was connected within the last 5 min
+  if (!HeatPump.PrevConnected || !HeatPump.Status.HasAnsweredDips) { return false; }        // A2W only, and the FTC's Server Control Mode state must have been read
+  if (HeatPump.Status.SvrControlMode == 0) { return false; }                                // Not in Server Control Mode (or an exit is written and not yet read back)
+  if (ShortCycleProtectionActive && shortcycleprotection_svc_pre[0] == 0) { return false; }  // The lockout's own Server Control Mode (or already handed over), it ends on its timer
+  if (SCMFailsafeAttempts >= SCM_FAILSAFE_MAX_ATTEMPTS) { return false; }
+  if (SCMFailsafeAttempts > 0 && millis() - SCMFailsafeAttemptMillis < SCM_FAILSAFE_RETRY_MS) { return false; }  // Give the last attempt time to be written and read back
+  return true;
 }
 
 // Zone prohibit set from a climate entity. Index is the position in the saved copies: 2 = Z1 Heating, 3 = Z1 Cooling, 4 = Z2 Heating, 5 = Z2 Cooling
@@ -1594,7 +1727,7 @@ void TriggerStateMachines(void) {
 void HeatPumpQueryStateEngine(void) {
   //DEBUG_PRINTLN("HeatPumpQueryStateEngine");
   if (AC.PrevConnected) {
-    if (cmd_queue_length == 0) {  // If there is no commands awaiting written
+    if (ac_cmd_queue_length == 0) {  // If there is no commands awaiting written
       //DEBUG_PRINTLN("AC Status State Machine");
       AC.StatusStateMachine();  // Full Read trigged by CurrentMessage
     }
@@ -1652,20 +1785,25 @@ void WriteStateEngine(void) {
     // A2W writes are held until the first read cycle is complete, and WriteStateMachine() is what normally clears a read pause,
     // so clear it here or a pause latched before the first full read never lifts.
     if (HeatPump.PrevConnected) { HeatPump.PauseStateMachine = false; }
-    if (AC.PrevConnected) { AC.WriteStateMachine(); }
+    if (AC.PrevConnected) {
+      cmd_queue_length = 0;  // A2W commands can't be written to an A2A unit, so drop them
+      cmd_queue_position = 1;
+      AC.WriteStateMachine();
+    }
   }
 }
 
 
 
 void MELCloudQueryReplyEngine(void) {
-  if (MELCloud.Status.ReplyNow) {
+  // 0xCE can only be answered once the unit has supplied it. Until then the reply waits, without holding up the handshake or heartbeat replies below
+  const bool AwaitingCE = (MELCloud.Status.ActiveMessage == 0xCE && !AC.Status.CE);
+  if (MELCloud.Status.ReplyNow && !AwaitingCE) {
     if (MELCloud.Status.ActiveMessage == 0x28 && MELCloud.Status.MEL_Online) {          // Toggle the Online High (MELCloud Only)
       Array0x28[11] = 1;                                                                // Set the FTC Bit
     } else if (MELCloud.Status.ActiveMessage == 0x28 && !MELCloud.Status.MEL_Online) {  // For other requests, low
       Array0x28[11] = 0;                                                                // Set the FTC Bit
     }
-    if (MELCloud.Status.ActiveMessage == 0xCE && !AC.Status.CE) { return; }  // Intercept and return
     MELCloud.ReplyStatus(MELCloud.Status.ActiveMessage);                     // Reply with the OK Message to MELCloud
     MELCloud.Status.ReplyNow = false;
     if (MELCloud.Status.ActiveMessage == 0x32 || MELCloud.Status.ActiveMessage == 0x33 || MELCloud.Status.ActiveMessage == 0x34 || MELCloud.Status.ActiveMessage == 0x35) {  // The write commands for A2W
@@ -1682,6 +1820,7 @@ void MELCloudQueryReplyEngine(void) {
   } else if (MELCloud.Status.MELRequest1) {
     MELCloud.MELNegotiate1(AC.PrevConnected);  // Reply to the connect request
     MELCloud.Status.MELRequest1 = false;
+    MELCloud.Status.ReplyNow = false;  // New session: drop any reply still waiting from the last one
   } else if (MELCloud.Status.MELRequest2) {
     MELCloud.MELNegotiate2();  // Reply to the connect request
     MELCloud.Status.MELRequest2 = false;
@@ -1695,6 +1834,19 @@ void MELCloudQueryReplyEngine(void) {
 
 void MQTTonDisconnect(void* response) {
   DEBUG_PRINTLN(F("MQTT Disconnect"));
+}
+
+bool IsSetpointTopic(const String& Topic) {
+  return Topic == MQTTCommandZone1NoModeSetpoint || Topic == MQTTCommand2Zone1NoModeSetpoint || Topic == MQTTCommandZone1FlowSetpoint || Topic == MQTTCommand2Zone1FlowSetpoint
+         || Topic == MQTTCommandZone2NoModeSetpoint || Topic == MQTTCommand2Zone2NoModeSetpoint || Topic == MQTTCommandZone2FlowSetpoint || Topic == MQTTCommand2Zone2FlowSetpoint
+         || Topic == MQTTCommandHotwaterSetpoint || Topic == MQTTCommand2HotwaterSetpoint;
+}
+
+// True when the payload starts with a number, the same way toFloat() reads it. "nan" and "inf" are read as numbers by strtof(), so they are refused too
+bool IsNumericPayload(const String& Payload) {
+  char* End = nullptr;
+  const float Value = strtof(Payload.c_str(), &End);
+  return End != Payload.c_str() && isfinite(Value);
 }
 
 void MQTTonData(char* topic, byte* payload, unsigned int length) {
@@ -1711,16 +1863,28 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
     DEBUG_PRINTLN(Payload.c_str());
   }
 
+  // Temperature setpoints must be a number: toFloat() returns 0 for an empty or text payload (e.g. "unavailable"), which would be written as a 0C setpoint
+  if (IsSetpointTopic(Topic) && !IsNumericPayload(Payload)) {
+    DEBUG_PRINTLN(F("Setpoint rejected: must be a number"));
+    return;
+  }
+
   // Service Codes
   if ((Topic == MQTTCommandSystemService) || (Topic == MQTTCommand2SystemService)) {
     if (Payload.toInt() == 999) {
       DEBUG_PRINTLN(F("FTC Bridge Restart Request"));
+      if (ShortCycleProtectionActive) {  // The user's Server Control Mode + prohibits are only held in memory during a lockout, a restart would leave the zones prohibited
+        DEBUG_PRINTLN(F("Restart blocked during Short Cycle Lockout"));
+        update_summary = "Restart blocked during Short Cycle Lockout - please try again later";
+        UpdateReport();  // Send MQTT Status out
+      } else {
 #ifdef ESP8266
-      ESP.reset();
+        ESP.reset();
 #endif
 #ifdef ESP32
-      ESP.restart();
+        ESP.restart();
 #endif
+      }
     } else if (Payload.toInt() == 998) {
       DEBUG_PRINTLN(F("Disconnecting from FTC"));
       HeatPump.Disconnect();
@@ -1740,14 +1904,19 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
         update_summary = "Warning! WiFi signal weak";
         UpdateReport();  // Send MQTT Status out
       }
-      if (NormalHWBoostOperating != 1 && LatestFirmwareVersion != FirmwareVersion) {
+      if (NormalHWBoostOperating == 1) {  // Skip OTA updates when running Norm DHW or this status would be lost mid-run
+        update_summary = "Update blocked during DHW Boost - please try again later";
+        UpdateReport();                         // Send MQTT Status out
+      } else if (ShortCycleProtectionActive) {  // As above, the lockout status would be lost and the zones left prohibited
+        update_summary = "Update blocked during Short Cycle Lockout - please try again later";
+        UpdateReport();  // Send MQTT Status out
+      } else if (LatestFirmwareVersion == FirmwareVersion) {
+        update_summary = "Already on the latest version";
+        UpdateReport();  // Send MQTT Status out
+      } else {
 #ifdef ESP32  // Define the M5Stack AtomS3
         InstallOTAUpdates();
 #endif
-      }  // Skip OTA updates when running Norm DHW or this status would be lost mid-run
-      else {
-        update_summary = "Update blocked during DHW Boost - please try again later";
-        UpdateReport();  // Send MQTT Status out
       }
     } else if (Payload.toInt() == 994) {
       DEBUG_PRINTLN(F("Requested Bridge Latest Firmware Available"));
@@ -1819,6 +1988,7 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
     HeatPump.SetFlowSetpoint(Payload.toFloat(), HeatPump.Status.HeatingControlModeZ1, ZONE1);
     FlowFollowingActive = false;
     Flow_Inc_Count = 0;  // A user setpoint replaces any following offset
+    CurveLetdownActive = false;
     FollowOffset = 0;
     FlowTemp_Target = Payload.toFloat();  // ...and is the value restored after following
     write_thermostats();
@@ -1878,6 +2048,8 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
     HeatPump.ForceDHW(Payload.toInt());
     HeatPump.Status.HotWaterBoostActive = Payload.toInt();
   } else if ((Topic == MQTTCommandHotwaterNormalBoost) || (Topic == MQTTCommand2HotwaterNormalBoost)) {
+    const bool BoostRequest = (Payload.toInt() == 1);
+    if (BoostRequest == (NormalHWBoostOperating == 1)) { return; }  // Already in that state: a second ON would save the boost's own Server Control Mode as the user's, an OFF with no boost would restore an old one
     MQTTWriteReceived("MQTT Set Normal DHW Boost", 16);
     if (Payload.toInt() == 1) {                // Turn ON
       SaveDHWBoostState();                     // Record Server Control Mode + Prohibits to restore when the boost ends
@@ -1976,11 +2148,11 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
     }
     write_thermostats();
   } else if ((Topic == MQTTCommandSystemUnitSize) || (Topic == MQTTCommand2SystemUnitSize)) {
-    MQTTWriteReceived("MQTT Set Unit Size", 15);
+    DEBUG_PRINTLN(F("MQTT Set Unit Size"));  // A bridge setting, so no MQTTWriteReceived(): with nothing to write to the FTC, WriteInProgress stayed set and held up the flow following
     unitSettings.UnitSize = Payload.toFloat();
     shouldSaveConfig = true;  // Write the data to JSON file so if device reboots it is saved
   } else if ((Topic == MQTTCommandSystemGlycol) || (Topic == MQTTCommand2SystemGlycol)) {
-    MQTTWriteReceived("MQTT Set Glycol Strength", 15);
+    DEBUG_PRINTLN(F("MQTT Set Glycol Strength"));  // A bridge setting, as above
     if (Payload == String("0%")) {
       unitSettings.GlycolStrength = 4.18;
     } else if (Payload == String("10%")) {
@@ -2012,7 +2184,7 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
       DEBUG_PRINTLN(F("Web Interface Password rejected: must be 4 to 32 printable ASCII characters"));
     }
   } else if ((Topic == MQTTCommandSystemCompCurve) || (Topic == MQTTCommand2SystemCompCurve)) {
-    MQTTWriteReceived("MQTT Set Comp Curve", 15);
+    DEBUG_PRINTLN(F("MQTT Set Comp Curve"));  // A bridge setting, as above. If the new curve does write, WriteStateMachine() sets WriteInProgress when it is sent
     JsonDocument doc;
     DeserializationError error = deserializeJson(doc, Payload);
     if (error) {
@@ -2169,7 +2341,7 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
       CalculateCompCurve();  // Recalculate after modification
     }
   } else if ((Topic == MQTTCommandSystemActvCtrl) || (Topic == MQTTCommand2SystemActvCtrl)) {
-    MQTTWriteReceived("MQTT Set Active Control", 15);
+    DEBUG_PRINTLN(F("MQTT Set Active Control"));  // A bridge setting, as above
     if (Payload.toInt() == 1) {
       unitSettings.shortcycleprotectionenabled = true;
       CompressorPeriodsChanged = true;  // Evaluate the last two compressor periods straight away
@@ -2181,8 +2353,8 @@ void MQTTonData(char* topic, byte* payload, unsigned int length) {
     ActiveControlReport();
   } else if ((Topic == MQTTCommandSystemCompCapLimit) || (Topic == MQTTCommand2SystemCompCapLimit)) {
     // The limit only works on FTC6 or higher while the System Operation Mode is Heating or Cooling. Home Assistant has the same interlock, this covers commands sent directly over MQTT
-    if (HeatPump.Status.FTCVersion < FTC6 || (HeatPump.Status.SystemOperationMode != SYSTEM_OPERATION_MODE_HEATING && HeatPump.Status.SystemOperationMode != SYSTEM_OPERATION_MODE_COOLING)) {
-      DEBUG_PRINTLN(F("Compressor Capacity Limit rejected: needs FTC6 or higher and Heating or Cooling running"));
+    if (HeatPump.Status.FTCVersion < FTC6) {
+      DEBUG_PRINTLN(F("Compressor Capacity Limit rejected: needs FTC6 or higher and applies once Heating or Cooling is running"));
     } else if (Payload.length() > 0 && isDigit(Payload[0])) {  // 0% stops the compressor, and toFloat() returns 0 for an empty or text payload, so anything that is not a number is ignored
       MQTTWriteReceived("MQTT Set Compressor Capacity Limit", 16);
       float Request = constrain(Payload.toFloat(), 0.0f, 100.0f);
@@ -2398,7 +2570,8 @@ void SystemReport(void) {
 
   bool DHW_Mode = false;
   bool Non_HP_Mode = false;
-  float UnitSizeFactor, Instant_CoP;
+  float UnitSizeFactor = 1.1;  // As 8.5kW, the default Unit Size. Used if the size set over MQTT is not one of those below
+  float Instant_CoP;
   int CompressorFrequency;
   const bool CascadeMaster = HeatPump.Status.HasCascade && HeatPump.Status.IsCascadeMaster;  // Master FTC: no outdoor unit of its own, InputPower reads 0
 
@@ -2887,10 +3060,12 @@ void StatusReport(void) {
   } else {
     doc[F("OutdoorSoftwareVersion")] = nullptr;
   }
-  if (MELCloud_Adapter_Connected) {
-    doc[F("MELCloud_Status")] = MELCloudStatusString[MELCloud.Status.MEL_Online];
-  } else {
+  if (!MELCloud_Adapter_Connected) {
     doc[F("MELCloud_Status")] = "Adapter Disconnected";
+  } else if (!MELCloud.Status.SessionActive) {
+    doc[F("MELCloud_Status")] = "Connecting";  // Heard from, but the handshake is not complete
+  } else {
+    doc[F("MELCloud_Status")] = MELCloudStatusString[MELCloud.Status.MEL_Online];
   }
   doc[F("MELCloud_Write_Blocking")] = unitSettings.BlockWriteFromMELCloud;
   strftime(TmBuffer, sizeof(TmBuffer), "%FT%T", &HeatPump.Status.DateTimeStamp);
@@ -2903,6 +3078,7 @@ void StatusReport(void) {
     DeviceType = "A2A";
   }
   doc[F("DeviceType")] = DeviceType;
+  if (HeatPump.PrevConnected) { doc[F("SCMFailsafe")] = SCMFailsafeTripped ? "Tripped" : "Normal"; }  // Tripped: Server Control Mode was left because no MQTT broker was connected for 5 min
 
 
   // Verify Outdoor Unit Size set by selector against outdoor unit Service Code Read and adjust if required
@@ -3077,6 +3253,7 @@ void ActiveControlReport(void) {
   doc[F("ShortCycleProtectionEnabled")] = unitSettings.shortcycleprotectionenabled ? 1 : 0;
 
   if (FlowFollowingActive || Flow_Inc_Count > 0) { CycleProtectionStatus = "Anti-Stop Flow Temperature Following Active (+" + String(FollowOffset, 1) + "C" + (AtFloorNow && unitSettings.floor_allowance > unitSettings.max_flow_overshoot ? ", at floor" : "") + ")"; }
+  if (CurveLetdownActive) { CycleProtectionStatus = "Curve Flow Temperature Letdown Active (+" + String(FollowOffset, 1) + "C)"; }
   if (DHWFlowFollowingActive) { CycleProtectionStatus = "DHW Flow Temperature Following Active"; }
   if (PostDHWTimer) { CycleProtectionStatus = "Post DHW Flow Temperature Letdown Active"; }  // After the DHW line, so it takes over once Hot Water has ended
   if (ShortCycleProtectionActive) { CycleProtectionStatus = "Short Cycle Lockout Active"; }
@@ -3096,6 +3273,7 @@ void ActiveControlReport(void) {
   doc[F("FlowTemp_Target")] = FlowTemp_Target;
   doc[F("FlowIncrementCounter")] = Flow_Inc_Count;
   doc[F("FollowOffset")] = roundToOneDecimal(FollowOffset);
+  doc[F("LetdownGap")] = roundToOneDecimal(LetdownGapNow);  // 0.7, or 0.5 if this unit has stopped twice straight after a letdown write
   doc[F("LearnedFloorHz")] = FloorHzNow;  // 0 = not yet learned for the current outdoor temperature
   doc[F("AtFloor")] = AtFloorNow ? 1 : 0;
   doc[F("FloorAllowance")] = unitSettings.floor_allowance;
@@ -3123,11 +3301,12 @@ void ACReport(void) {
   }
 
 
-  String FltCodeString = String(FltCodeLetterOne[HeatPump.Status.FltCode1]) + String(FltCodeLetterTwo[HeatPump.Status.FltCode2]);
-  if (FltCodeString == "A0") {
+  if (AC.Status.FltCode1 == 0 && AC.Status.FltCode2 == 0) {  // "A0"
     doc[F("FltCode")] = String("Normal");
-  } else {
-    doc[F("FltCode")] = String(FltCodeString);
+  } else if (AC.Status.FltCode1 < 8 && AC.Status.FltCode2 < 22) {  // Within FltCodeLetterOne / FltCodeLetterTwo
+    doc[F("FltCode")] = String(FltCodeLetterOne[AC.Status.FltCode1]) + String(FltCodeLetterTwo[AC.Status.FltCode2]);
+  } else {  // Not a known letter pair, show the raw values
+    doc[F("FltCode")] = String("0x") + String(AC.Status.FltCode1, HEX) + String(" 0x") + String(AC.Status.FltCode2, HEX);
   }
 
   doc[F("InPwr")] = AC.Status.InputPower;
@@ -3326,10 +3505,10 @@ double round0(double value) {
   return (int)(value);
 }
 double round1(double value) {
-  return (int)(value * 10 + 0.5) / 10.0;
+  return lround(value * 10) / 10.0;  // (int)(x + 0.5) rounds negative values the wrong way, -3.0 was published as -2.9
 }
 double round2(double value) {
-  return (int)(value * 100 + 0.5) / 100.0;
+  return lround(value * 100) / 100.0;
 }
 
 String decimalToBinary(int decimal) {
@@ -3361,7 +3540,8 @@ void dhw_flow_follower() {
   if (DHWMode && HeatPump.Status.DHWActive == 1 && HeatPump.Status.HeatingControlModeZ1 == 1 && unitSettings.shortcycleprotectionenabled && unitSettings.z1_active) {
     if (!DHWFlowFollowingActive) { DHWFollowFSP = HeatPump.Status.Zone1FlowTemperatureSetpoint; }  // First tick of this run: start from the current FSP
     float Target = ControlFlowTemperature();  // The flow the FTC compares with the FSP: Zone 1 flow (THW6) with a Mixing Tank, which does not rise with the DHW flow (#95)
-    if (Target > 0 && cmd_queue_length == 0 && fabsf(Target - DHWFollowFSP) >= DHW_Follow_Min_Change - 0.05f) {
+    // Not during a defrost: the flow falls by more than the threshold on every tick, so it would write (and pause the reads) every time, for a flow that is about to recover
+    if (Target > 0 && HeatPump.Status.Defrost == 0 && cmd_queue_length == 0 && fabsf(Target - DHWFollowFSP) >= DHW_Follow_Min_Change - 0.05f) {
       HeatPump.SetFlowSetpoint(Target, HEATING_CONTROL_MODE_FLOW_TEMP, ZONE1);
       write_thermostats();
       HeatPump.Status.Zone1FlowTemperatureSetpoint = Target;  // Optimistic, the FTC is slow to report it back
@@ -3401,7 +3581,10 @@ void post_dhw_flow_follower(void) {
     CalculateCompCurve();  // Write the Comp Curve flow setpoint back
     // CalculateCompCurve() skips its write while DHWActive is still set from the previous read cycle (0x05 is read after 0x26), and returns early in the defrost window.
     // This only runs once, so make sure the curve is written here, otherwise the FSP stays at the DHW value until the next 5 min recalculation (#95)
-    if (unitSettings.z1_active && Z1_CurveFSP > 0 && fabsf(Z1_CurveFSP - HeatPump.Status.Zone1FlowTemperatureSetpoint) >= 0.05f) {
+    if (!CurveLetdownActive && CurveLetdownNeeded()) {  // Safety cap reached with the flow still above the FTC stop band: carry on as a curve letdown
+      StartCurveLetdown();
+      HeatingFlowFollower();
+    } else if (!CurveLetdownActive && unitSettings.z1_active && Z1_CurveFSP > 0 && fabsf(Z1_CurveFSP - HeatPump.Status.Zone1FlowTemperatureSetpoint) >= 0.05f) {
       HeatPump.SetFlowSetpoint(Z1_CurveFSP, HeatPump.Status.HeatingControlModeZ1, ZONE1);
       write_thermostats();
       HeatPump.Status.Zone1FlowTemperatureSetpoint = Z1_CurveFSP;  // Optimistic, the FTC is slow to report it back
@@ -3425,6 +3608,11 @@ void post_dhw_flow_follower(void) {
 // Ends Anti-Stop flow following once the compressor has stopped. Hands Zone 1 back to the Comp Curve value when the curve is driving it, otherwise to the setpoint
 // captured when following began. Z1_CurveFSP is recalculated every 5 min even while CalculateCompCurve() is blocked by Flow_Inc_Count, so it is current.
 void ReleaseFlowFollowing(void) {
+  if (CurveLetdownActive) {
+    CurveLetdownActive = false;
+    // Self-check: if this outdoor unit stops straight after a letdown write, twice, it does not tolerate the smaller margin. Use the normal one until the next reboot
+    if (millis() - LetdownWriteMs < LETDOWN_STOP_WINDOW_MS && ++LetdownStops >= 2) { LetdownGapNow = LETDOWN_GAP_LOW; }
+  }
   if (Flow_Inc_Count == 0) { return; }
   float RestoreFSP = unitSettings.z1_active ? Z1_CurveFSP : FlowTemp_Target;
   if (RestoreFSP > 0) {                                                                 // Never write a zero/unset setpoint back to the FTC
@@ -3447,7 +3635,9 @@ void ReleaseFlowFollowing(void) {
 //  - At the floor the output is fixed, so the flow rises until the emitters can pass it (mean water temp ~12-13K above room),
 //    whatever the FSP. An FSP below that point only decides when the +2.0C rule stops the outdoor unit.
 //  - The FTC steps the frequency up mainly when flow drops to or below FSP: ~30+/h at flow <= FSP, ~4/h at flow = FSP,
-//    ~1/h at +0.5C, ~0.7/h at +1.0C, ~0.3/h at +1.5C. So following holds FSP 1.0C below the flow.
+//    ~1/h at +0.5C, ~0.7/h at +1.0C, ~0.3/h at +1.5C.
+//  - The outdoor unit also stops well inside the +2.0C rule (Dec 2026, one unit, curve drops aside): 1 in 244h with the flow under 0.95C above FSP, 0.34/h at 1.0C, 1.3/h at 1.5C.
+//    So following holds FSP 0.7C below the flow (1.0C before 7.2.0 / 1.6.2).
 // ===================================================================================================================================
 
 int OATBucket(float oat) {
@@ -3554,6 +3744,30 @@ bool GetZ1Room(float& room, float& setpoint) {
   return (room > 0 && setpoint > 0);  // Not saved, 0 until supplied after a reboot
 }
 
+// Zone 1 heating in fixed flow with the outdoor unit running and Short Cycle Protection on: the conditions for anti-stop flow following and the curve letdown
+bool HeatingFollowGate(void) {
+  return HeatPump.Status.HasAnsweredDips && HeatPump.Status.CompressorFrequency > 0 && HeatPump.Status.Zone1FlowTemperatureSetpoint > 0
+         && (HeatPump.Status.SystemOperationMode == 2 || HeatPump.Status.SystemOperationMode == 3)
+         && HeatPump.Status.HeatCool == 0 && HeatPump.Status.HeatingControlModeZ1 == 1
+         && unitSettings.shortcycleprotectionenabled && !PostDHWTimer;
+}
+
+// True when writing the Comp Curve now would leave the flow close to, or past, the FTC's +2.0C stop. Small curve changes are not affected.
+bool CurveLetdownNeeded(void) {
+  if (!HeatingFollowGate() || !unitSettings.z1_active || Z1_CurveFSP <= 0 || FloorRunEnded) { return false; }  // Floor run ended: the stop is wanted
+  return (HeatPump.Status.Zone1FlowTemperatureSetpoint - Z1_CurveFSP >= LETDOWN_MIN_DROP - 0.05f)
+         && (ControlFlowTemperature() - Z1_CurveFSP > FOLLOW_MARGIN + 0.05f);
+}
+
+void StartCurveLetdown(void) {
+  CurveLetdownActive = true;
+  Flow_Inc_Count = 1;  // Blocks the Comp Curve write, as anti-stop following does. HeatingFlowFollower() tracks the curve until the letdown ends
+  LetdownStartFSP = HeatPump.Status.Zone1FlowTemperatureSetpoint;
+  LetdownLowest = 0;  // Set on the first pass
+  LetdownStartMs = LetdownProgressMs = millis();
+  DEBUG_PRINTLN(F("Curve letdown started"));
+}
+
 // Anti-Stop flow following for Zone 1, heating, fixed flow. Called once per completed FTC read (after LearnFloor), and from loop() on each new higher flow temperature.
 // Writes an absolute FSP target (flow - FOLLOW_MARGIN) between the base (curve, or the user's FSP when the curve is off) and a ceiling:
 //   - not at floor: base + max_flow_overshoot (as 7.1.2), so the FTC is still pushed to reduce frequency
@@ -3563,13 +3777,25 @@ bool GetZ1Room(float& room, float& setpoint) {
 // Flow_Inc_Count keeps its 7.1.2 meaning for the rest of the code: > 0 while following (blocks CalculateCompCurve writes,
 // ReleaseFlowFollowing at the compressor stop hands back to the base).
 void HeatingFlowFollower(void) {
-  bool gate = HeatPump.Status.HasAnsweredDips && HeatPump.Status.CompressorFrequency > 0 && HeatPump.Status.Zone1FlowTemperatureSetpoint > 0
-              && (HeatPump.Status.SystemOperationMode == 2 || HeatPump.Status.SystemOperationMode == 3)
-              && HeatPump.Status.HeatCool == 0 && HeatPump.Status.HeatingControlModeZ1 == 1
-              && unitSettings.shortcycleprotectionenabled && !PostDHWTimer;
-  if (!gate) {
+  if (!HeatingFollowGate()) {
     FollowLowReads = 0;
+    if (CurveLetdownActive && HeatPump.Status.CompressorFrequency > 0) {  // Hot water, mode change, switched off... A compressor stop is left to ReleaseFlowFollowing()
+      CurveLetdownActive = false;
+      Flow_Inc_Count = 0;  // Let the Comp Curve write again
+      FollowOffset = 0;
+      FlowFollowingActive = false;
+    }
     return;
+  }
+
+  // Highest flow of the last 90 - 180s
+  const float FlowRead = ControlFlowTemperature();
+  if (millis() - FlowHighMs >= 90000) {
+    FlowHighPrev = (millis() - FlowHighMs >= 180000) ? FlowRead : FlowHighNow;  // Stale (not called for a while): start again
+    FlowHighNow = FlowRead;
+    FlowHighMs = millis();
+  } else if (FlowRead > FlowHighNow) {
+    FlowHighNow = FlowRead;
   }
   if (cmd_queue_length > 0 || WriteInProgress) { return; }  // Never stack writes or work from a setpoint the FTC has not acknowledged
 
@@ -3582,7 +3808,10 @@ void HeatingFlowFollower(void) {
   if (base <= 0) { return; }
   // Not following: start from the current FSP if it is above the curve (a pending curve drop stays CalculateCompCurve's job, as 7.1.2).
   // Following: a curve rise lifts the base, a curve drop does not.
-  if (Flow_Inc_Count == 0) {
+  // Curve letdown: the base is the curve itself, up or down.
+  if (CurveLetdownActive) {
+    FollowBase = base;
+  } else if (Flow_Inc_Count == 0) {
     FollowBase = (fsp > base) ? fsp : base;
   } else if (base > FollowBase) {
     FollowBase = base;
@@ -3599,8 +3828,30 @@ void HeatingFlowFollower(void) {
     }
   }
 
+  // Curve letdown: finished once the flow is back in the normal following range of the curve, or handed over to normal following when the flow has stopped falling
+  const float FlowHigh = (FlowHighPrev > FlowHighNow) ? FlowHighPrev : FlowHighNow;
+  bool letdownDone = false;
+  bool letdownTimeout = false;
+  if (CurveLetdownActive) {
+    if (LetdownLowest <= 0) { LetdownLowest = FlowHigh; }
+    if (FlowHigh <= LetdownLowest - 0.45f) {
+      LetdownLowest = FlowHigh;
+      LetdownProgressMs = millis();
+    }
+    letdownTimeout = (millis() - LetdownProgressMs >= LETDOWN_STALL_MS) || (millis() - LetdownStartMs >= LETDOWN_MAX_MS);
+    letdownDone = (FlowHigh - base <= FOLLOW_MARGIN + 0.05f);
+    if (letdownDone) { letdownTimeout = false; }
+    if (letdownDone || letdownTimeout || FloorRunEnded) {
+      CurveLetdownActive = false;
+      DEBUG_PRINTLN(letdownTimeout ? F("Curve letdown timed out, normal following") : F("Curve letdown finished"));
+    }
+  }
+
   // Ceiling
   float ceiling = FollowBase + unitSettings.max_flow_overshoot;
+  if (CurveLetdownActive && LetdownStartFSP + unitSettings.max_flow_overshoot > ceiling) {
+    ceiling = LetdownStartFSP + unitSettings.max_flow_overshoot;  // Counted from the old setpoint until the letdown ends
+  }
   if (FloorRunEnded) {
     ceiling = base;
   } else if (floorMode && AtFloorNow) {
@@ -3610,7 +3861,7 @@ void HeatingFlowFollower(void) {
       if (floorCeiling > maxAllowed) { floorCeiling = maxAllowed; }
     }
     if (floorCeiling > ceiling) { ceiling = floorCeiling; }
-  } else if (fsp > ceiling) {
+  } else if (fsp > ceiling && !letdownTimeout) {
     ceiling = fsp;  // Left the floor with the FSP above the normal cap: hold, do not pull it down
   }
 
@@ -3632,6 +3883,22 @@ void HeatingFlowFollower(void) {
   } else if (fastRise) {  // No time for steps: go above the flow
     target = flow + FOLLOW_FAST_LEAD;
     FollowLowReads = 0;
+  } else if (CurveLetdownActive) {
+    // Follow the highest recent flow down, one sensor step at a time. 0.7C slows the compressor as well as a larger gap, without the stops logged from 1.0C.
+    const float gap = LetdownGapNow;
+    const float follow = FlowHigh - gap;
+    if (HeatPump.Status.Defrost != 0) {
+      target = fsp;  // The flow is about to fall by itself
+    } else if (err >= LetdownGapNow + 0.45f) {
+      target = flow - gap;  // Flow a sensor step higher: move up with it
+    } else if (follow <= fsp - 0.45f || (fsp > base && follow <= base)) {
+      target = follow;  // Raised to the curve below if it is lower
+    }
+    FollowLowReads = 0;
+  } else if (letdownDone) {
+    target = base;
+  } else if (letdownTimeout) {
+    target = fsp;  // Keep running where it is, unless that is above the user's Max Flow Overshoot
   } else if (err >= FOLLOW_STEP_UP_ERR - 0.05f) {  // Approaching the +2.0C stop: follow up
     target = flow - FOLLOW_MARGIN;
     FollowLowReads = 0;
@@ -3651,16 +3918,20 @@ void HeatingFlowFollower(void) {
   }
   target = roundToOneDecimal(target);
 
-  if (fabsf(target - fsp) >= 0.25f) {
+  // The last 0.1 - 0.2C down to the base is written too: left above it, following never ends, and a later curve drop is held back until the compressor stops
+  const bool backToBase = (!CurveLetdownActive && target <= FollowBase + 0.05f && fsp > target + 0.05f);
+  const bool upToCeiling = (target >= ceiling - 0.05f && fsp < target - 0.05f);  // Same for the last step up, so all of Max Flow Overshoot can be used
+  if (fabsf(target - fsp) >= 0.25f || backToBase || upToCeiling) {
     HeatPump.SetFlowSetpoint(target, HeatPump.Status.HeatingControlModeZ1, ZONE1);  // Need to avoid overwriting by onboard weather curve..
     write_thermostats();
     HeatPump.Status.Zone1FlowTemperatureSetpoint = target;  // Optimistic, the FTC is slow to report it back
     fsp = target;
+    if (CurveLetdownActive) { LetdownWriteMs = millis(); }
   }
 
   FollowOffset = fsp - FollowBase;
   if (FollowOffset < 0.05f) { FollowOffset = 0; }
-  Flow_Inc_Count = (FollowOffset > 0) ? (int)ceilf(FollowOffset / 0.5f) : 0;
+  Flow_Inc_Count = (FollowOffset > 0) ? (int)ceilf(FollowOffset / 0.5f) : (CurveLetdownActive ? 1 : 0);
   FlowFollowingActive = (Flow_Inc_Count > 0);
 }
 
@@ -3790,15 +4061,21 @@ void CalculateCompCurve(void) {
 
     // Apply Clamping based on FTC Settings For Min/Max Flow Temperature
     if (Z1_CurveFSP > HeatPump.Status.FlowTempMax) { Z1_CurveFSP = HeatPump.Status.FlowTempMax; }  // Protect UFH from high temp
+    if (Z2_CurveFSP > HeatPump.Status.FlowTempMax) { Z2_CurveFSP = HeatPump.Status.FlowTempMax; }
     //if (Z1_CurveFSP < HeatPump.Status.FlowTempMin) { Z1_CurveFSP = HeatPump.Status.FlowTempMin; }   // Removed due to Cooling
 
-    // Write the Flow Setpoints to Heat Pump
-    if (unitSettings.z1_active && !PostDHWTimer && Flow_Inc_Count == 0 && HeatPump.Status.DHWActive != 1 && Z1_CurveFSP != HeatPump.Status.Zone1FlowTemperatureSetpoint) {  // Not during the post DHW follow window
-      HeatPump.SetFlowSetpoint(Z1_CurveFSP, HeatPump.Status.HeatingControlModeZ1, ZONE1);
-      write_thermostats();
-      HeatPump.Status.Zone1FlowTemperatureSetpoint = Z1_CurveFSP;
+    // Write the Flow Setpoints to Heat Pump. The curve is in 0.1C steps: compared with a tolerance, so a value the FTC reports back slightly differently is not rewritten every 5 min (#99)
+    if (unitSettings.z1_active && !PostDHWTimer && Flow_Inc_Count == 0 && HeatPump.Status.DHWActive != 1 && fabsf(Z1_CurveFSP - HeatPump.Status.Zone1FlowTemperatureSetpoint) >= 0.05f) {  // Not during the post DHW follow window
+      if (CurveLetdownNeeded()) {
+        StartCurveLetdown();  // Writing the curve now would stop the outdoor unit: let the flow down to it first
+        HeatingFlowFollower();
+      } else {
+        HeatPump.SetFlowSetpoint(Z1_CurveFSP, HeatPump.Status.HeatingControlModeZ1, ZONE1);
+        write_thermostats();
+        HeatPump.Status.Zone1FlowTemperatureSetpoint = Z1_CurveFSP;
+      }
     }
-    if (unitSettings.z2_active && HeatPump.Status.Has2Zone && !HeatPump.Status.Simple2Zone && Z2_CurveFSP != HeatPump.Status.Zone2FlowTemperatureSetpoint) {  // User must have Complex 2 zone to set different flow temp in different zones
+    if (unitSettings.z2_active && HeatPump.Status.Has2Zone && !HeatPump.Status.Simple2Zone && fabsf(Z2_CurveFSP - HeatPump.Status.Zone2FlowTemperatureSetpoint) >= 0.05f) {  // User must have Complex 2 zone to set different flow temp in different zones
       HeatPump.SetFlowSetpoint(Z2_CurveFSP, HeatPump.Status.HeatingControlModeZ2, ZONE2);
       write_thermostats();
       HeatPump.Status.Zone2FlowTemperatureSetpoint = Z2_CurveFSP;
@@ -3971,7 +4248,8 @@ void InstallOTAUpdates(void) {
   DEBUG_PRINT(F("Starting Update - Downloading from "));                                                                                    // Publish the update in progress status
   update_in_progress = true;                                                                                                                // Set the flag for discovery again
   UpdateReport();                                                                                                                           // Publish that an update has started
-  String TargetURL = "https://witty.house/ecodanbridge/ECODAN_Bridge_" + OTADeviceType + "_v" + LatestFirmwareVersion + Language + ".bin";  // Form the Target URL
+  static String TargetURL;  // The download task keeps a pointer to this text, so it must outlive this function
+  TargetURL = "https://witty.house/ecodanbridge/ECODAN_Bridge_" + OTADeviceType + "_v" + LatestFirmwareVersion + Language + ".bin";  // Form the Target URL
   DEBUG_PRINTLN(TargetURL);                                                                                                                 // Print Target Download URL
   HttpsOTA.begin(TargetURL.c_str(), ISGR_root_ca);                                                                                          // Begin the update
 }
@@ -4027,7 +4305,7 @@ void WiFiRoamHandler(bool JustConnected) {
     if (millis() - RoamLastCheck < ROAM_CHECK_INTERVAL) { return; }
     RoamLastCheck = millis();
     if (WiFi.RSSI() > ROAM_WEAK_RSSI) { return; }
-    if (WiFi.scanNetworks(true, false) == WIFI_SCAN_FAILED) { return; }  // Scan asynchrone : la boucle CN105 continue
+    if (WiFi.scanNetworks(true, false) == WIFI_SCAN_FAILED) { return; }  // Asynchronous scan: the CN105 loop keeps running
     RoamScanRunning = true;
     return;
   }
@@ -4074,7 +4352,7 @@ void WiFiRoamHandler(bool JustConnected) {
 void WiFiRoamUnlock(unsigned long DisconnectedFor) {
   // Repeats every 30 s until connected (WiFiRoamHandler then clears RoamBssidLocked), in case an attempt does not start
   if (RoamBssidLocked && DisconnectedFor >= ROAM_UNLOCK_AFTER && millis() - RoamLockMillis >= ROAM_UNLOCK_AFTER) {
-    DEBUG_PRINTLN(F("WiFi roam: borne perdue, reconnexion sans verrouillage"));
+    DEBUG_PRINTLN(F("WiFi roam: AP lost, reconnecting without the AP lock"));
     WiFi.disconnect(false, false);
     RoamCount++;
     WiFi.begin(RoamSSID.c_str(), RoamPSK.c_str());

@@ -1,10 +1,12 @@
 # Hardware
 
-Supported Hardware is ESP8266 ebay sold hardware: https://www.ebay.co.uk/itm/325967595655
+Supported Hardware is the ESP32 (Gen2) ebay sold hardware: https://www.ebay.co.uk/itm/327324402794
+
+⚠️ ESP8266 hardware (Gen1 and Wemos D1 Mini) is **deprecated** from 1 January 2027. The steps below still apply to the existing files, but new firmware versions are built for ESP32 hardware only.
 
 
 
-# ESP8266 Ebay Hardware Recovery (Gen1)
+# ESP8266 Ebay Hardware Recovery (Gen1, deprecated)
 
 
 1. Download the files from the [/build](https://github.com/F1p/Mitsubishi-CN105-Protocol-Decode/tree/master/build/esp8266.esp8266.generic/) folder.
@@ -33,7 +35,7 @@ Supported Hardware is ESP8266 ebay sold hardware: https://www.ebay.co.uk/itm/325
 
 
 
-# Wemos D1 Mini
+# Wemos D1 Mini (deprecated)
 
 1. Download the files from the [/build](https://github.com/F1p/Home-Assistant-Mitsubishi-Ecodan-CN105-to-MQTT/tree/master/build/esp8266.esp8266.d1_mini) folder.
 

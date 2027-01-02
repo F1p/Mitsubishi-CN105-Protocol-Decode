@@ -66,7 +66,7 @@ void MELCLOUD::ReplyStatus(uint8_t TargetMessage) {
   printCurrentTime();
   DEBUG_PRINT("[Bridge > MEL] ");
 
-  if ((TargetMessage >= 0x32 && TargetMessage <= 0x35) || TargetMessage == 0x30 || TargetMessage == 0x40) {
+  if ((TargetMessage >= 0x32 && TargetMessage <= 0x35) || TargetMessage == 0x30 || TargetMessage == 0x40 || TargetMessage == 0x41) {
     MELCLOUDDECODER::CreateBlankTxMessage(SET_RESPONSE, 0x10);
   } else if ((TargetMessage == 0xC9) || (TargetMessage == 0xCD) || (TargetMessage == 0xCE)) {
     MELCLOUDDECODER::CreateBlankTxMessage(EXCONNECT_RESPONSE, 0x10);

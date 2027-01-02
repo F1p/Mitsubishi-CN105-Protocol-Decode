@@ -199,7 +199,6 @@ uint8_t ECODANDECODER::BuildRxMessage(MessageStruct *Message, uint8_t c) {
   static uint8_t Buffer[COMMANDSIZE];
   static uint8_t BufferPos = 0;
   static uint8_t PayloadSize = 0;
-  uint8_t i;
 
   if (BufferPos < HEADERSIZE) {
     switch (BufferPos) {
@@ -387,7 +386,7 @@ void ECODANDECODER::Process0x04(uint8_t *Buffer, EcodanStatus *Status) {
 
 
 void ECODANDECODER::Process0x05(uint8_t *Buffer, EcodanStatus *Status) {
-  uint8_t HotWaterBoost, DHWActive;
+  uint8_t DHWActive;
   uint8_t DHWHeatSourcePhase, CapacityLimit;
 
   for (int i = 1; i < 16; i++) {
@@ -477,7 +476,7 @@ void ECODANDECODER::Process0x09(uint8_t *Buffer, EcodanStatus *Status) {
 
 void ECODANDECODER::Process0x0B(uint8_t *Buffer, EcodanStatus *Status) {
   float fZone1, fZone2, fOutside;
-  float RefrigeTemp, LiquidTemp;
+  float RefrigeTemp;
 
   for (int i = 1; i < 16; i++) {
     Array0x0b[i] = Buffer[i];
@@ -720,7 +719,8 @@ void ECODANDECODER::Process0x14(uint8_t *Buffer, EcodanStatus *Status) {
 
 
 void ECODANDECODER::Process0x15(uint8_t *Buffer, EcodanStatus *Status) {
-  uint8_t PrimaryWaterPump, PrimaryWaterPumpSpeed, PumpPower, WaterPump2, WaterPump3a, ThreeWayValve, ThreeWayValve2, MixingStep;
+  uint8_t PrimaryWaterPump, PumpPower, WaterPump2, WaterPump3a, ThreeWayValve, ThreeWayValve2, MixingStep;
+  uint8_t PrimaryWaterPumpSpeed = Status->PrimaryWaterPumpSpeed;  // Keep the last known speed if the FTC reports a value not listed below
 
   for (int i = 1; i < 16; i++) {
     Array0x15[i] = Buffer[i];
@@ -844,7 +844,7 @@ void ECODANDECODER::Process0x20(uint8_t *Buffer, EcodanStatus *Status) {
 
 void ECODANDECODER::Process0x26(uint8_t *Buffer, EcodanStatus *Status) {
   float DHWSetpoint;
-  uint8_t SystemPowerMode, SystemOperationMode, HotWaterPowerMode;
+  uint8_t SystemPowerMode, SystemOperationMode;
   uint8_t HeatingControlModeZone1, HeatingControlModeZone2, HotWaterControlMode;
 
   for (int i = 1; i < 16; i++) {
@@ -1169,7 +1169,6 @@ uint8_t ECODANDECODER::PrepareTxCommand(uint8_t *Buffer) {
 uint8_t ECODANDECODER::PrepareCommand(MessageStruct *Message, uint8_t *Buffer) {
   uint8_t MessageChecksum;
   uint8_t MessageSize;
-  uint8_t i;
 
   Buffer[0] = Message->SyncByte;
   Buffer[1] = Message->PacketType;
@@ -1212,7 +1211,7 @@ void ECODANDECODER::EncodeDHWSetpoint(float Setpoint) {
   TxMessage.Payload[0] = TX_MESSAGE_BASIC;
   TxMessage.Payload[1] = SET_HOT_WATER_SETPOINT;
 
-  ScaledTarget = Setpoint * 100;
+  ScaledTarget = lroundf(Setpoint * 100);  // Rounded, not truncated: 36.1f * 100 = 3609.9998 was sent as 36.09 (#99)
   UpperByte = (uint8_t)(ScaledTarget >> 8);
   LowerByte = (uint8_t)(ScaledTarget & 0x00ff);
 
@@ -1253,7 +1252,7 @@ void ECODANDECODER::EncodeRoomThermostat(float Setpoint, uint8_t ControlMode, ui
   uint8_t UpperByte, LowerByte;
   uint16_t ScaledTarget;
 
-  ScaledTarget = Setpoint * 100;
+  ScaledTarget = lroundf(Setpoint * 100);
   UpperByte = (uint8_t)(ScaledTarget >> 8);
   LowerByte = (uint8_t)(ScaledTarget & 0x00ff);
 
@@ -1281,7 +1280,7 @@ void ECODANDECODER::EncodeFlowTemperature(float Setpoint, uint8_t ControlMode, u
   TxMessage.Payload[2] = Zone;
 
   // DHW Anti 0 Setpoint
-  ScaledTarget = SetpointDHW * 100;
+  ScaledTarget = lroundf(SetpointDHW * 100);
   UpperByte = (uint8_t)(ScaledTarget >> 8);
   LowerByte = (uint8_t)(ScaledTarget & 0x00ff);
 
@@ -1293,7 +1292,7 @@ void ECODANDECODER::EncodeFlowTemperature(float Setpoint, uint8_t ControlMode, u
     TxMessage.Payload[1] = 0x80;
     TxMessage.Payload[6] = ControlMode;  // Thermostat or Flow Setpoint Flag (Thermostat = 0x00, Flow = 0x01/0x03 for Cooling)
 
-    ScaledTarget = Setpoint * 100;
+    ScaledTarget = lroundf(Setpoint * 100);
     UpperByte = (uint8_t)(ScaledTarget >> 8);
     LowerByte = (uint8_t)(ScaledTarget & 0x00ff);
 
@@ -1303,7 +1302,7 @@ void ECODANDECODER::EncodeFlowTemperature(float Setpoint, uint8_t ControlMode, u
   } else if (Zone == ZONE2) {
     TxMessage.Payload[7] = ControlMode;  // Thermostat or Flow Setpoint Flag
 
-    ScaledTarget = Setpoint * 100;
+    ScaledTarget = lroundf(Setpoint * 100);
     UpperByte = (uint8_t)(ScaledTarget >> 8);
     LowerByte = (uint8_t)(ScaledTarget & 0x00ff);
 
@@ -1420,6 +1419,7 @@ void ECODANDECODER::TransfertoBuffer(uint8_t msgtype, uint8_t bufferposition) {
   for (int i = 1; i < 17; i++) {
     BufferArray[bufferposition][i] = TxMessage.Payload[i - 1];
   }
+  PayloadWipe();  // Queued, so leave nothing behind for the next command: a service code in byte 2 was read as the compressor capacity flag
 }
 
 uint8_t ECODANDECODER::ReturnNextCommandType(uint8_t bufferposition) {

@@ -76,7 +76,7 @@ const char HTTP_SCAN_LINK[]        PROGMEM = "<br/><form action='/wifi?refresh=1
 const char HTTP_SAVED[]            PROGMEM = "<div class='msg'>Enregistrer l'accès<br/>L'ESP essai de se connecter au réseau.<br />Si échec, merci de vous reconnecter à nouveau.</div>";
 const char HTTP_PARAMSAVED[]       PROGMEM = "<div class='msg S'>Enregistré<br/></div>";
 const char HTTP_END[]              PROGMEM = "</div></body></html>";
-const char HTTP_ERASEBTN[]         PROGMEM = "<br/><form action='/erase' method='get'><button class='D'>Effacer la configuration WiFi</button></form>";
+const char HTTP_ERASEBTN[]         PROGMEM = "<br/><form action='/erase' method='get'><button class='D'>Effacer tous les réglages</button></form>";
 const char HTTP_UPDATEBTN[]        PROGMEM = "<br/><form action='/update' method='get'><button>Mettre à jour</button></form>";
 const char HTTP_BACKBTN[]          PROGMEM = "<hr><br/><form action='/' method='get'><button>Retour</button></form>";
 
@@ -143,7 +143,7 @@ const char HTTP_HELP[]             PROGMEM =
  "<tr><td>/restart</td>"
  "<td>Redémarrer l'appareil</td></tr>"
  "<tr><td>/erase</td>"
- "<td>Effacer la configuration WiFi et redémarrer l'appareil. L'appareil ne se reconnectera pas à un réseau tant que de nouvelles données de configuration WiFi n'auront pas été saisies.</td></tr>"
+ "<td>Effacer tous les réglages et la configuration WiFi, puis redémarrer l'appareil. L'appareil devra être configuré à nouveau.</td></tr>"
  "</table>"
  "<p/>Github <a href='https://github.com/tzapu/WiFiManager'>https://github.com/tzapu/WiFiManager</a>.";
 #else
